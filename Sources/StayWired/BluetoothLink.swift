@@ -16,7 +16,8 @@ import IOBluetooth
     var shouldPauseOnConnect: () -> Bool = { true }
     var isAudible = false { didSet { player?.volume = isAudible ? 1 : 0 } }
 
-    private static let service = IOBluetoothSDPUUID(data: Data([0x7b, 0x1d, 0x5c, 0x1e, 0x6f, 0x3a, 0x4c, 0x59, 0x9a, 0x57, 0x53, 0x74, 0x61, 0x79, 0x57, 0x6a]))
+/// Fixed, because macOS answers service lookups from an old list. The phone's helper uses the same ones.
+    private static let channels: [BluetoothRFCOMMChannelID] = [27, 28, 29]
     private static let remoteJar = "/data/local/tmp/staywired-agent.jar"
     private static let lastPhoneKey = "bluetoothPhone"
     private static let lostAfter: TimeInterval = 4
@@ -91,6 +92,7 @@ import IOBluetooth
             return
         }
         permissionRequest = nil
+        if state == .needsPermission || state == .notPaired { state = .connecting }
         let last = UserDefaults.standard.string(forKey: Self.lastPhoneKey)
         let phones = ((IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? [])
             .filter { $0.deviceClassMajor == kBluetoothDeviceClassMajorPhone }.sorted { a, _ in a.addressString == last }
@@ -100,18 +102,12 @@ import IOBluetooth
         attempt += 1
         retryAt = Date().addingTimeInterval(12)
         device = phone
-        if phone.performSDPQuery(self, uuids: [Self.service as Any]) != kIOReturnSuccess { failed("lookup") }
-    }
-
-    @objc func sdpQueryComplete(_ found: IOBluetoothDevice!, status: IOReturn) {
-        guard state != .off, channel == nil, found == device else { return }
-        var id: BluetoothRFCOMMChannelID = 0
-        guard status == kIOReturnSuccess, let record = found.getServiceRecord(for: Self.service),
-              record.getRFCOMMChannelID(&id) == kIOReturnSuccess else { return failed("no helper found") }
         parser = FrameParser()
         isTrusted = false
         lastHeard = Date()
-        guard found.openRFCOMMChannelAsync(&channel, withChannelID: id, delegate: self) == kIOReturnSuccess else {
+        let id = Self.channels[(attempt - 1) / phones.count % Self.channels.count]
+        log.notice("bluetooth: connecting on channel \(id), already in range \(phone.isConnected())")
+        guard phone.openRFCOMMChannelAsync(&channel, withChannelID: id, delegate: self) == kIOReturnSuccess else {
             channel = nil
             return failed("open")
         }
@@ -121,7 +117,7 @@ import IOBluetooth
     private func failed(_ reason: String) {
         log.notice("bluetooth: \(reason, privacy: .public)")
         close()
-        retryAt = Date().addingTimeInterval(4)
+        retryAt = Date().addingTimeInterval(2)
         if cableSerial() != nil { setUpPhone() } else if state != .off, attempt >= 2 { state = .needsCable }
     }
 
@@ -230,6 +226,8 @@ import IOBluetooth
     }
 
     private func lost(_ reason: String) {
+        let wasTrusted = isTrusted
+        if !wasTrusted { return failed(reason) }
         log.notice("bluetooth: \(reason, privacy: .public)")
         close()
         retryAt = Date().addingTimeInterval(3)

@@ -17,12 +17,14 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
-import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -35,7 +37,8 @@ import javax.crypto.spec.SecretKeySpec;
  * To the phone: A nonce and proof, X command, V your voice, P still here.
  */
 public final class Agent {
-    private static final UUID SERVICE = UUID.fromString("7b1d5c1e-6f3a-4c59-9a57-53746179576a");
+    /** Fixed, because macOS answers lookups from an old list. The computer tries the same channels. */
+    private static final int[] CHANNELS = {27, 28, 29};
     private static final int REMOTE_SUBMIX = 8, MUSIC_RATE = 48000, MUSIC_BLOCK = 960 * 4, VOICE_BLOCK = 640;
     private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 40;
 
@@ -63,8 +66,7 @@ public final class Agent {
     private static void serve(BluetoothAdapter adapter) {
         while (true) {
             // Reopened each time, because turning Bluetooth off and on closes it.
-            try (BluetoothServerSocket server = adapter.listenUsingRfcommWithServiceRecord("StayWired", SERVICE)) {
-                log("listening");
+            try (BluetoothServerSocket server = listen(adapter)) {
                 while (true) {
                     BluetoothSocket socket = server.accept();
                     try {
@@ -78,6 +80,35 @@ public final class Agent {
                 sleep(5000);
             }
         }
+    }
+
+    private static BluetoothServerSocket listen(BluetoothAdapter adapter) throws Exception {
+        Exception last = null;
+        for (int channel : CHANNELS) {
+            try {
+                // Pairing and encryption are required on this kind of socket.
+                Constructor<BluetoothServerSocket> constructor = BluetoothServerSocket.class
+                        .getDeclaredConstructor(BluetoothAdapter.class, int.class, boolean.class, boolean.class, int.class);
+                constructor.setAccessible(true);
+                BluetoothServerSocket server = constructor.newInstance(adapter, BluetoothSocket.TYPE_RFCOMM, true, true, channel);
+                Field inner = BluetoothServerSocket.class.getDeclaredField("mSocket");
+                inner.setAccessible(true);
+                Method bind = BluetoothSocket.class.getDeclaredMethod("bindListen");
+                bind.setAccessible(true);
+                int error = (int) bind.invoke(inner.get(server));
+                if (error == 0) {
+                    log("listening on " + channel);
+                    return server;
+                }
+                server.close();
+                last = new IOException("channel " + channel + " refused: " + error);
+                log(last.getMessage());
+            } catch (InvocationTargetException error) {
+                last = (Exception) error.getCause();
+                log("channel " + channel + ": " + last);
+            }
+        }
+        throw last;
     }
 
     private static final class Session {
