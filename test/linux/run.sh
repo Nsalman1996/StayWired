@@ -61,7 +61,11 @@ cli call-phone; sleep 0.5; check 'call: moves to the phone' "$(heard)" phone
 cli call-here; sleep 1; check 'call: moves back here' "$(heard)" 'phone caller'
 check 'call: popup offers End call' "$(grep -c 'action=hangup=End call' /tmp/popup.log)" 2
 echo hangup > /tmp/press-call; sleep 1.5; check 'call: End call button ends it' "$(cat /tmp/mode) $(heard)" '0 phone'
-rm /tmp/press-call; echo reject > /tmp/press; echo 1 > /tmp/mode; sleep 2
+rm /tmp/press-call; : > /tmp/press; : > /tmp/popup.log; echo 1 > /tmp/mode; sleep 1.5; echo 2 > /tmp/mode; sleep 1.5
+check 'call: answered on the phone, popup changes' "$(grep -o 'Incoming phone call\|You are on a call' /tmp/popup.log | paste -sd, -)" 'Incoming phone call,You are on a call'
+check 'call: answered on the phone, heard here' "$(heard)" 'phone caller'
+echo 0 > /tmp/mode; sleep 1; check 'call: other side hangs up' "$(heard)" phone
+echo reject > /tmp/press; echo 1 > /tmp/mode; sleep 2
 check 'call: Reject declines it' "$(cat /tmp/mode)" 0
 cp ~/.local/state/staywired/service.log /tmp/service1.log; : > /tmp/adb.log; pkill -9 -f lib/daemon.js; sleep 1
 check 'crash: phone guard pauses the phone' "$(cat /tmp/adb.log)" guard-pause

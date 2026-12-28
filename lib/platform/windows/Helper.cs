@@ -461,7 +461,7 @@ namespace StayWired
         }
 
         public void ShowRinging(string text) { ShowWith("Incoming phone call", text, ringing); }
-        public void ShowInCall(string text) { ShowWith("On a call", text, inCall); }
+        public void ShowInCall(string text) { ShowWith("You are on a call", text, inCall); }
 
         void ShowWith(string heading, string text, Button[] shown)
         {

@@ -280,7 +280,7 @@ import AVFoundation
 
     /// Stays up for the whole call. It can be dragged out of the way.
     func showInCall() {
-        present("On a call", "Talking through this Mac.", [button("End call", .systemRed, #selector(end)), button("Move to phone", .systemGray, #selector(moveToPhone))])
+        present("You are on a call", "Talking through this Mac.", [button("End call", .systemRed, #selector(end)), button("Move to phone", .systemGray, #selector(moveToPhone))])
     }
 
     func hide() { panel.orderOut(nil) }

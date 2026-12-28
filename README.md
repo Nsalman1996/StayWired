@@ -89,6 +89,7 @@ Calls work in Phone mode. The menu shows **Calls: ready** when they are availabl
 
 - **Allow** answers the call, pauses the phone's music, and uses the computer's headset and microphone. The music stays paused afterwards.
 - **Reject** declines the call.
+- **If you answer on the phone instead,** the call still moves to your earphones and the popup changes to the call controls.
 - **A call you are already on** moves to the headset when you switch to Phone, and goes back to the phone when you switch away. While it is on the headset, the phone's own speaker and microphone are silent.
 - **During a call,** the popup stays up with **End call** and **Move to phone**.
 

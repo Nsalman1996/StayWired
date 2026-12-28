@@ -58,6 +58,16 @@ final class CallFlowTests: XCTestCase {
         XCTAssertEqual(flow.active(false), [])
     }
 
+    func testCallAnsweredOnThePhoneMovesHereAndSwapsThePrompt() {
+        var flow = CallFlow()
+        _ = flow.select(.phone)
+        _ = flow.linked()
+        XCTAssertEqual(flow.ringing(true), [.showPrompt, .prepare])
+        XCTAssertEqual(flow.ringing(false), [.hidePrompt])
+        XCTAssertEqual(flow.active(true), [.moveHere])
+        XCTAssertEqual(flow.audio(isHere: true).first, .showInCall)
+    }
+
     func testLostLinkClearsTheCall() {
         var flow = CallFlow()
         _ = flow.select(.phone)
