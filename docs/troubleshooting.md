@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `usb-audio-switch doctor`. It shows what is missing and whether the phone is connected.
+Start with `staywired doctor`. It shows what is missing and whether the phone is connected.
 
 ## The phone is not found
 
@@ -14,11 +14,11 @@ Start with `usb-audio-switch doctor`. It shows what is missing and whether the p
 
 - The phone may not be connected. The app says why a switch was refused: next to the menu bar icon on a Mac, or in a notification on Windows and Linux.
 - Another app may use the same keys. Choose a different one under **Shortcut** in the menu.
-- On Linux, bind a key to `usb-audio-switch switch` yourself.
+- On Linux, bind a key to `staywired switch` yourself.
 
 ## The computer is still audible in Phone mode
 
-On a Mac, allow Audio Switch under System Settings → Privacy & Security → Screen & System Audio Recording, then restart it.
+On a Mac, allow StayWired under System Settings → Privacy & Security → Screen & System Audio Recording, then restart it.
 
 ## The phone is too quiet
 
@@ -30,24 +30,24 @@ Use the phone's volume buttons while it is connected. Android keeps a separate v
 |---|---|
 | "Calls: ready" is missing | It shows only in Phone mode, inside the menu. |
 | "Calls: not supported by this phone" | The phone does not allow call audio over USB. Take calls on the phone. |
-| No popup | Check that you are in Phone mode. On Linux, install `notify-send`, or use `usb-audio-switch answer`. |
+| No popup | Check that you are in Phone mode. On Linux, install `notify-send`, or use `staywired answer`. |
 | The caller can't hear you | Allow microphone access, and check which microphone your system uses. |
-| The call is on the phone | Choose **Move call here** in the menu, or run `usb-audio-switch call-here`. |
+| The call is on the phone | Choose **Move call here** in the menu, or run `staywired call-here`. |
 
 ## Computer apps are silent after a crash on Linux
 
-Run `usb-audio-switch` again. It unmutes the apps it had muted.
+Run `staywired` again. It unmutes the apps it had muted.
 
 ## Logs
 
 Logs hold status and volume levels, never audio, names or numbers.
 
-- **macOS:** `log stream --predicate 'subsystem == "local.audio-switch"'`
-- **Windows:** `%LOCALAPPDATA%\usb-audio-switch\service.log`
-- **Linux:** `~/.local/state/usb-audio-switch/service.log`
+- **macOS:** `log stream --predicate 'subsystem == "io.github.nsalman1996.staywired"'`
+- **Windows:** `%LOCALAPPDATA%\staywired\service.log`
+- **Linux:** `~/.local/state/staywired/service.log`
 
 ## Remove everything
 
-1. Run `usb-audio-switch uninstall`, then `npm uninstall -g usb-audio-switch`.
-2. To remove the call helper from the phone, run `adb shell rm /data/local/tmp/audio-switch-call.jar`.
+1. Run `staywired uninstall`, then `npm uninstall -g staywired`.
+2. To remove the call helper from the phone, run `adb shell rm /data/local/tmp/staywired-call.jar`.
 3. Turn off USB debugging if you no longer need it.

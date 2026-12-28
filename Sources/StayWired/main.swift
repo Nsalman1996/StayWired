@@ -1,5 +1,5 @@
 import AppKit
-import AudioSwitchCore
+import StayWiredCore
 import Carbon.HIToolbox
 
 @MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, MusicControl {

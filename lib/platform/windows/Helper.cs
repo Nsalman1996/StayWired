@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace UsbAudioSwitch
+namespace StayWired
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     class MMDeviceEnumerator { }
@@ -431,7 +431,7 @@ namespace UsbAudioSwitch
 
         public CallPrompt()
         {
-            Text = "USB Audio Switch";
+            Text = "StayWired";
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             ControlBox = false;
             ShowInTaskbar = false;
@@ -476,7 +476,7 @@ namespace UsbAudioSwitch
             new Shortcut { Label = "Ctrl+F12", Modifiers = Control, Key = Keys.F12 },
             new Shortcut { Label = "Ctrl+Alt+Shift+S", Modifiers = Control | Alt | Shift, Key = Keys.S },
         };
-        static readonly string ShortcutFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "usb-audio-switch", "shortcut.txt");
+        static readonly string ShortcutFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "staywired", "shortcut.txt");
 
         readonly CallPrompt prompt = new CallPrompt();
         readonly ToolStripMenuItem toggle = new ToolStripMenuItem("Switch to Phone");
@@ -510,7 +510,7 @@ namespace UsbAudioSwitch
             menu.Items.AddRange(new ToolStripItem[] { toggle, new ToolStripSeparator(), phone, computer, new ToolStripSeparator(), status, takeCall, giveCall, hangUp, shortcuts, new ToolStripSeparator(), quit });
             icon.ContextMenuStrip = menu;
             icon.Icon = SystemIcons.Application;
-            icon.Text = "USB Audio Switch";
+            icon.Text = "StayWired";
             icon.Visible = true;
         }
 
@@ -553,7 +553,7 @@ namespace UsbAudioSwitch
             base.WndProc(ref message);
         }
 
-        public void Notify(string text) { icon.ShowBalloonTip(4000, "USB Audio Switch", text, ToolTipIcon.Info); }
+        public void Notify(string text) { icon.ShowBalloonTip(4000, "StayWired", text, ToolTipIcon.Info); }
 
         public void ShowState(string source, string text, string call)
         {

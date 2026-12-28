@@ -11,7 +11,7 @@ import CoreMediaIO
     var isAudible = false { didSet { preview?.volume = isAudible ? 1 : 0 } }
 
     private static let enabledKey = "iPhoneEnabled"
-    private let queue = DispatchQueue(label: "local.audio-switch.iphone")
+    private let queue = DispatchQueue(label: "io.github.nsalman1996.staywired.iphone")
     private var session: AVCaptureSession?
     private var preview: AVCaptureAudioPreviewOutput?
     private var device: AVCaptureDevice?

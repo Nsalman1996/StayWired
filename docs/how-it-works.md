@@ -56,7 +56,7 @@ macOS can capture a wired iPhone's screen and sound, the way QuickTime Player do
 
 | Path | What it is |
 |---|---|
-| `Sources/` | The Mac app, in Swift. The switching and call rules are in `AudioSwitchCore`. |
+| `Sources/` | The Mac app, in Swift. The switching and call rules are in `StayWiredCore`. |
 | `lib/` | The Windows and Linux service, in Node.js, with one audio adapter per system in `lib/platform/` |
 | `android/` | The phone-side call helper |
 | `bin/cli.js` | The command line |

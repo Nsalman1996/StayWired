@@ -62,7 +62,7 @@ cli call-here; sleep 1; check 'call: moves back here' "$(heard)" 'phone caller'
 cli reject; sleep 1; check 'call: hang up ends it' "$(cat /tmp/mode) $(heard)" '0 phone'
 echo reject > /tmp/press; echo 1 > /tmp/mode; sleep 2
 check 'call: Reject declines it' "$(cat /tmp/mode)" 0
-cp ~/.local/state/usb-audio-switch/service.log /tmp/service1.log; : > /tmp/adb.log; pkill -9 -f lib/daemon.js; sleep 1
+cp ~/.local/state/staywired/service.log /tmp/service1.log; : > /tmp/adb.log; pkill -9 -f lib/daemon.js; sleep 1
 check 'crash: phone guard pauses the phone' "$(cat /tmp/adb.log)" guard-pause
 check 'crash: phone stream is ended' "$(pgrep -f 'paplay /tmp/phone.wav' | wc -l)" 0
 cli start >/dev/null 2>&1; sleep 2.5

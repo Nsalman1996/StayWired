@@ -1,5 +1,5 @@
 import XCTest
-@testable import AudioSwitchCore
+@testable import StayWiredCore
 
 @MainActor private final class Recorder: AudioGate, MusicControl, Fader {
     struct Failure: Error {}

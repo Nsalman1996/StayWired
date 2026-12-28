@@ -1,4 +1,4 @@
-import AudioSwitchCore
+import StayWiredCore
 import CoreAudio
 import Foundation
 
@@ -36,7 +36,7 @@ import Foundation
         case .mac:
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: [stream, HAL.processObject(pid: getpid())].compactMap { $0 })
         }
-        description.name = "Audio Switch"
+        description.name = "StayWired"
         description.isPrivate = true
         description.muteBehavior = .muted
         var id = AudioObjectID(kAudioObjectUnknown)

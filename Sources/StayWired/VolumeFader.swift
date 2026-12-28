@@ -1,4 +1,4 @@
-import AudioSwitchCore
+import StayWiredCore
 import AudioToolbox
 import CoreAudio
 

@@ -1,5 +1,5 @@
 import XCTest
-import AudioSwitchCore
+import StayWiredCore
 
 final class CallFlowTests: XCTestCase {
     func testPhoneModeAnswersHereAndPausesMusic() {

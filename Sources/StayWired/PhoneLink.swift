@@ -1,8 +1,8 @@
-import AudioSwitchCore
+import StayWiredCore
 import Foundation
 import os
 
-let log = Logger(subsystem: "local.audio-switch", category: "app")
+let log = Logger(subsystem: "io.github.nsalman1996.staywired", category: "app")
 
 enum Tools {
     static let adb = find("adb", ["Library/Android/sdk/platform-tools"])

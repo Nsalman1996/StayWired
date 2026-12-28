@@ -1,16 +1,16 @@
 {
-  "name": "usb-audio-switch",
-  "version": "0.6.0",
-  "description": "Hear your phone or your computer through one headset, and take phone calls on it. USB-C audio with a two-key switch that silences the other device.",
+  "name": "staywired",
+  "version": "0.7.0",
+  "description": "One wired earphone for your phone and computer. Switch music and calls between them with two keys, over USB-C. No Bluetooth, no charging.",
   "type": "module",
   "bin": {
-    "usb-audio-switch": "bin/cli.js"
+    "staywired": "bin/cli.js"
   },
   "files": [
     "bin",
     "lib",
     "Resources/call-bridge.jar",
-    "build/Audio Switch.app",
+    "build/StayWired.app",
     "docs",
     "CHANGELOG.md"
   ],
@@ -31,8 +31,11 @@
     "node": ">=20"
   },
   "keywords": [
-    "audio",
+    "wired-earphones",
     "usb-c",
+    "audio",
+    "audio-switcher",
+    "phone-calls",
     "scrcpy",
     "android",
     "iphone",
@@ -43,6 +46,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Nsalman1996/usb-audio-switch.git"
+    "url": "git+https://github.com/Nsalman1996/StayWired.git"
   }
 }

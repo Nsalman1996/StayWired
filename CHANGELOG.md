@@ -2,6 +2,10 @@
 
 None of these versions has been published to npm yet.
 
+## 0.7.0
+
+- The project is now called StayWired. The command is `staywired`.
+
 ## 0.6.0
 
 - The shortcut is now two keys: Option + S on macOS, Alt+Q on Windows.

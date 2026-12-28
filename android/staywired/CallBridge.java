@@ -1,4 +1,4 @@
-package audioswitch;
+package staywired;
 
 import android.app.Application;
 import android.content.AttributionSource;

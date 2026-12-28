@@ -1,8 +1,10 @@
-# usb-audio-switch
+# StayWired
 
-Hear your phone or your computer through one headset, and take phone calls on it. Audio travels over the USB-C cable, and two keys switch between the devices.
+**One wired earphone for your phone and computer.** No pairing, no charging, no Bluetooth. Stay wired.
 
-![Animation: the phone sends audio over USB-C to the computer and its headset. One shortcut switches which one you hear, and phone calls can be allowed or rejected.](docs/how-it-works.svg)
+Plug your earphones into the computer and your phone into its USB-C port. Two keys switch between them, for music and for phone calls.
+
+![Animation: the phone sends audio over USB-C to the computer and its wired earphones. One shortcut switches which one you hear, and phone calls can be allowed or rejected.](docs/how-it-works.svg)
 
 ```
    .--------.              .----------------.
@@ -10,7 +12,7 @@ Hear your phone or your computer through one headset, and take phone calls on it
    | |.:|:. |>-->-->-->-->-| phone:    ON   |
    |playing |              | computer: off  |>-->-->-->-  .-.
    |   o    |              | ......         |              d   b
-   '--------'              '----------------'             HEADSET
+   '--------'              '----------------'             EARPHONE
 
    [ SWITCH KEY ]  picks which one you hear
 ```
@@ -25,17 +27,17 @@ When you switch, music on the other device is paused and everything else on it i
 ## Start
 
 ```
-npm install -g usb-audio-switch
-usb-audio-switch
+npm install -g staywired
+staywired
 ```
 
-It checks your setup and tells you what to install if something is missing. To watch the animation in a terminal, run `usb-audio-switch demo`.
+It checks your setup and tells you what to install if something is missing. To watch the animation in a terminal, run `staywired demo`.
 
 | System | How to switch |
 |---|---|
 | macOS | **⌥S** (Option + S), or **Switch to Phone / Mac** in the menu bar |
 | Windows | **Alt+Q**, or **Switch to Phone / Computer** in the tray icon's menu |
-| Linux | Bind any keys to `usb-audio-switch switch` in your desktop's keyboard settings |
+| Linux | Bind any keys to `staywired switch` in your desktop's keyboard settings |
 
 On macOS and Windows you can choose another key under **Shortcut** in the menu.
 
@@ -56,7 +58,8 @@ On macOS and Windows you can choose another key under **Shortcut** in the menu.
 
 ## What you need
 
-- A headset connected to the computer, and a USB-C cable that carries data
+- Wired earphones plugged into the computer, with a microphone if you want to take calls. Other headphones work too.
+- A USB-C cable that carries data
 - Node.js 20 or later
 
 **For an Android phone**
@@ -86,7 +89,7 @@ Calls work in Phone mode. The menu shows **Calls: ready** when they are availabl
 
 Allow microphone access if your system asks. Calls use the USB cable, not Bluetooth. Not every phone allows this; the menu says so if yours does not. WhatsApp and similar app calls have not been tested.
 
-On Linux the popup is a desktop notification. If yours has no buttons, bind keys to `usb-audio-switch answer` and `usb-audio-switch reject`.
+On Linux the popup is a desktop notification. If yours has no buttons, bind keys to `staywired answer` and `staywired reject`.
 
 iPhone calls are not handled here. Macs already support them: turn on **Calls on Other Devices** in the iPhone's Phone settings.
 
@@ -94,21 +97,21 @@ iPhone calls are not handled here. Macs already support them: turn on **Calls on
 
 | Command | What it does |
 |---|---|
-| `usb-audio-switch` | Starts it. On a Mac, it first installs the app in `~/Applications`. |
-| `usb-audio-switch switch` | Switches between phone and computer |
-| `usb-audio-switch stop` | Quits |
-| `usb-audio-switch doctor` | Checks what is installed and connected |
-| `usb-audio-switch demo` | Shows how it works |
-| `usb-audio-switch uninstall` | Removes the app and its settings |
+| `staywired` | Starts it. On a Mac, it first installs the app in `~/Applications`. |
+| `staywired switch` | Switches between phone and computer |
+| `staywired stop` | Quits |
+| `staywired doctor` | Checks what is installed and connected |
+| `staywired demo` | Shows how it works |
+| `staywired uninstall` | Removes the app and its settings |
 
 These work on Windows and Linux. On a Mac, use the popup and the menu bar.
 
 | Command | What it does |
 |---|---|
-| `usb-audio-switch answer` | Answers a ringing call here |
-| `usb-audio-switch reject` | Rejects a ringing call, or ends the current one |
-| `usb-audio-switch call-phone` | Moves the call to the phone |
-| `usb-audio-switch call-here` | Moves the call back to the computer |
+| `staywired answer` | Answers a ringing call here |
+| `staywired reject` | Rejects a ringing call, or ends the current one |
+| `staywired call-phone` | Moves the call to the phone |
+| `staywired call-here` | Moves the call back to the computer |
 
 ## Good to know
 
@@ -126,6 +129,10 @@ If something doesn't work, see [Troubleshooting](docs/troubleshooting.md).
 - On a Mac, system audio access is needed only to mute other apps.
 - No app is installed on an Android phone. Two small helper files run from its temporary folder while connected.
 - USB debugging gives an approved computer broad control of your phone. Approve only computers you trust, and turn it off when you don't need it.
+
+## Licence
+
+[MIT](LICENSE)
 
 ## Development
 

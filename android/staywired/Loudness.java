@@ -1,4 +1,4 @@
-package audioswitch;
+package staywired;
 
 /** Brings quiet callers up to a comfortable level, and backs off at once when they get loud. */
 final class Loudness {

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "AudioSwitch",
+    name: "StayWired",
     platforms: [.macOS("14.4")],
     targets: [
-        .target(name: "AudioSwitchCore"),
-        .executableTarget(name: "AudioSwitch", dependencies: ["AudioSwitchCore"]),
-        .testTarget(name: "AudioSwitchCoreTests", dependencies: ["AudioSwitchCore"]),
+        .target(name: "StayWiredCore"),
+        .executableTarget(name: "StayWired", dependencies: ["StayWiredCore"]),
+        .testTarget(name: "StayWiredCoreTests", dependencies: ["StayWiredCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

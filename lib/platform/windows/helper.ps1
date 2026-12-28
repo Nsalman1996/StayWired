@@ -25,32 +25,32 @@ function Stop-Media {
     }
 }
 
-[UsbAudioSwitch.Helper]::Start()
+[StayWired.Helper]::Start()
 try {
-    while ($null -ne ($line = [UsbAudioSwitch.Helper]::ReadRequest())) {
+    while ($null -ne ($line = [StayWired.Helper]::ReadRequest())) {
         $request = $line | ConvertFrom-Json
         $reply = @{ id = $request.id }
         try {
             switch ($request.cmd) {
                 'ping' { $reply.result = $true }
-                'list' { $reply.result = @([UsbAudioSwitch.Helper]::ListStreams()) }
-                'mute' { [UsbAudioSwitch.Helper]::SetMuted($request.stream, $request.muted); $reply.result = $true }
-                'getVolume' { $reply.result = [UsbAudioSwitch.Helper]::GetVolume() }
-                'setVolume' { [UsbAudioSwitch.Helper]::SetVolume($request.device, $request.level); $reply.result = $true }
+                'list' { $reply.result = @([StayWired.Helper]::ListStreams()) }
+                'mute' { [StayWired.Helper]::SetMuted($request.stream, $request.muted); $reply.result = $true }
+                'getVolume' { $reply.result = [StayWired.Helper]::GetVolume() }
+                'setVolume' { [StayWired.Helper]::SetVolume($request.device, $request.level); $reply.result = $true }
                 'pause' { Stop-Media; $reply.result = $true }
-                'microphone' { $reply.result = @([UsbAudioSwitch.Helper]::MicrophoneUsers()) }
-                'notify' { [UsbAudioSwitch.Helper]::Notify($request.text); $reply.result = $true }
-                'state' { [UsbAudioSwitch.Helper]::ShowState($request.source, $request.text, $request.call); $reply.result = $true }
-                'showCall' { [UsbAudioSwitch.Helper]::ShowCall($request.text); $reply.result = $true }
-                'hideCall' { [UsbAudioSwitch.Helper]::HideCall(); $reply.result = $true }
-                'openCall' { [UsbAudioSwitch.CallAudio]::Open(); $reply.result = $true }
-                'closeCall' { [UsbAudioSwitch.CallAudio]::Close(); $reply.result = $true }
-                'guard' { [UsbAudioSwitch.Helper]::GuardedProcess = $request.pid; $reply.result = $true }
+                'microphone' { $reply.result = @([StayWired.Helper]::MicrophoneUsers()) }
+                'notify' { [StayWired.Helper]::Notify($request.text); $reply.result = $true }
+                'state' { [StayWired.Helper]::ShowState($request.source, $request.text, $request.call); $reply.result = $true }
+                'showCall' { [StayWired.Helper]::ShowCall($request.text); $reply.result = $true }
+                'hideCall' { [StayWired.Helper]::HideCall(); $reply.result = $true }
+                'openCall' { [StayWired.CallAudio]::Open(); $reply.result = $true }
+                'closeCall' { [StayWired.CallAudio]::Close(); $reply.result = $true }
+                'guard' { [StayWired.Helper]::GuardedProcess = $request.pid; $reply.result = $true }
                 default { throw "Unknown command $($request.cmd)" }
             }
         } catch { $reply.error = $_.Exception.Message }
-        [UsbAudioSwitch.Helper]::Emit((ConvertTo-Json $reply -Compress -Depth 4))
+        [StayWired.Helper]::Emit((ConvertTo-Json $reply -Compress -Depth 4))
     }
 } finally {
-    [UsbAudioSwitch.Helper]::Stop()
+    [StayWired.Helper]::Stop()
 }

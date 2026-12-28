@@ -5,19 +5,19 @@ import { MIN_MACOS, MIN_SCRCPY, atLeast, findTool, parseScrcpyVersion, phoneStat
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const { platform } = process
-const HELP = `usb-audio-switch ${version}
+const HELP = `staywired ${version}
 Hear your phone or your computer through one headset.
 
-  usb-audio-switch            start it, installing the menu bar app on a Mac
-  usb-audio-switch switch     switch between phone and computer
-  usb-audio-switch answer     answer a ringing call here (Windows and Linux)
-  usb-audio-switch reject     reject or end a call (Windows and Linux)
-  usb-audio-switch call-phone move the call to the phone (Windows and Linux)
-  usb-audio-switch call-here  move the call back here (Windows and Linux)
-  usb-audio-switch stop       quit
-  usb-audio-switch doctor     check what is installed and connected
-  usb-audio-switch demo       show how it works
-  usb-audio-switch uninstall  remove the app and its settings`
+  staywired            start it, installing the menu bar app on a Mac
+  staywired switch     switch between phone and computer
+  staywired answer     answer a ringing call here (Windows and Linux)
+  staywired reject     reject or end a call (Windows and Linux)
+  staywired call-phone move the call to the phone (Windows and Linux)
+  staywired call-here  move the call back here (Windows and Linux)
+  staywired stop       quit
+  staywired doctor     check what is installed and connected
+  staywired demo       show how it works
+  staywired uninstall  remove the app and its settings`
 
 const SCRCPY_FIX = {
   darwin: 'brew install scrcpy',
@@ -107,7 +107,7 @@ const commands = {
 
 const name = process.argv[2] ?? 'start'
 try {
-  if (!['darwin', 'linux', 'win32'].includes(platform)) throw new Error('usb-audio-switch works on macOS, Linux and Windows.')
+  if (!['darwin', 'linux', 'win32'].includes(platform)) throw new Error('staywired works on macOS, Linux and Windows.')
   if (['-v', '--version'].includes(name)) console.log(version)
   else if (['-h', '--help'].includes(name)) commands.help()
   else if (Object.hasOwn(commands, name)) await commands[name]()

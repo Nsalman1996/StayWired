@@ -1,5 +1,5 @@
 import AppKit
-import AudioSwitchCore
+import StayWiredCore
 import AVFoundation
 
 /// Brings the phone's calls to this Mac's headset over the USB cable while in Phone mode.
@@ -15,13 +15,13 @@ import AVFoundation
     var isInCall: Bool { flow.isAudioHere }
     var isCallOnPhone: Bool { flow.isActive && !flow.isAudioHere }
 
-    private static let remoteJar = "/data/local/tmp/audio-switch-call.jar"
+    private static let remoteJar = "/data/local/tmp/staywired-call.jar"
     private var flow = CallFlow()
     private var watcher: Process?
     private var watcherInput: Pipe?
     private struct Bridge {
         let process = Process(), input = Pipe(), audio = CallAudio()
-        let writer = DispatchQueue(label: "local.audio-switch.call-voice")
+        let writer = DispatchQueue(label: "io.github.nsalman1996.staywired.call-voice")
     }
     /// Waits for the music app to resume after a call, then pauses it once.
     private static let keepPaused = "for i in $(seq 1 15); do if dumpsys media_session | grep -q state=PLAYING; then cmd media_session dispatch pause; break; fi; sleep 0.2; done"
@@ -88,7 +88,7 @@ import AVFoundation
     }
 
     private func helper(_ serial: String, _ mode: String) -> [String] {
-        ["-s", serial, "shell", "-T", "CLASSPATH=\(Self.remoteJar) exec app_process / audioswitch.CallBridge \(mode)"]
+        ["-s", serial, "shell", "-T", "CLASSPATH=\(Self.remoteJar) exec app_process / staywired.CallBridge \(mode)"]
     }
 
     private func received(_ line: String) {
@@ -282,7 +282,7 @@ import AVFoundation
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: true)
-        panel.title = "Audio Switch"
+        panel.title = "StayWired"
         panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
