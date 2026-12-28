@@ -2,6 +2,10 @@
 
 0.7.1 is the first version on npm. Earlier versions were never published.
 
+## 0.7.2
+
+- Clearer description and search keywords on npm. No change to the app.
+
 ## 0.7.1
 
 - A new animation shows how the switch, the cable and calls work.

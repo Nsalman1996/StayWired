@@ -1,7 +1,7 @@
 {
   "name": "staywired",
-  "version": "0.7.1",
-  "description": "One wired earphone for your phone and computer. Switch music and calls between them with two keys, over USB-C. No Bluetooth, no charging.",
+  "version": "0.7.2",
+  "description": "One pair of wired earphones or headphones for your Android phone and computer. Switch music and phone calls between them with two keys over USB-C, using scrcpy and adb. No Bluetooth.",
   "type": "module",
   "bin": {
     "staywired": "bin/cli.js"
@@ -31,17 +31,26 @@
     "node": ">=20"
   },
   "keywords": [
+    "earphones",
+    "headphones",
+    "headset",
     "wired-earphones",
-    "usb-c",
-    "audio",
-    "audio-switcher",
-    "phone-calls",
+    "wired-headphones",
     "scrcpy",
+    "adb",
     "android",
-    "iphone",
+    "android-audio",
+    "phone-audio",
+    "phone-calls",
+    "usb-audio",
+    "usb-c",
+    "audio-switcher",
+    "audio-routing",
+    "mute",
+    "cli",
     "macos",
-    "linux",
-    "windows"
+    "windows",
+    "linux"
   ],
   "license": "MIT",
   "repository": {
