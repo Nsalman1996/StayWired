@@ -26,7 +26,7 @@ public final class CallBridge {
     private static final int RATE = 16000, CHUNK = 640, SHELL_UID = 2000;
     private static final String SHELL = "com.android.shell";
     /** Call audio goes to this program only: the phone's own speaker and microphone are disconnected. */
-    private static final int MODE_CALL_REDIRECT = 5, MODE_COMMUNICATION_REDIRECT = 6;
+    static final int MODE_CALL_REDIRECT = 5, MODE_COMMUNICATION_REDIRECT = 6;
     private static Context context;
 
     private static final class ShellContext extends ContextWrapper {
@@ -60,9 +60,15 @@ public final class CallBridge {
         System.exit(1);
     }
 
-    private static AudioManager audioManager() throws Exception {
+    static Context context() { return context; }
+
+    static AudioManager audioManager() throws Exception {
         Looper.prepareMainLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
+        // Bluetooth and other updatable parts of Android are only reachable after this.
+        java.lang.reflect.Method modules = threadClass.getDeclaredMethod("initializeMainlineModules");
+        modules.setAccessible(true);
+        modules.invoke(null);
         Object thread = threadClass.getMethod("systemMain").invoke(null);
         context = new ShellContext((Context) threadClass.getMethod("getSystemContext").invoke(thread));
         Application application = new Application();
@@ -96,18 +102,18 @@ public final class CallBridge {
     }
 
     /** Reports a redirected call as the call it is. */
-    private static int callMode(int mode) {
+    static int callMode(int mode) {
         if (mode == MODE_CALL_REDIRECT) return AudioManager.MODE_IN_CALL;
         return mode == MODE_COMMUNICATION_REDIRECT ? AudioManager.MODE_IN_COMMUNICATION : mode;
     }
 
-    private static TelecomManager telecom() throws Exception {
+    static TelecomManager telecom() throws Exception {
         Constructor<TelecomManager> constructor = TelecomManager.class.getDeclaredConstructor(Context.class);
         constructor.setAccessible(true);
         return constructor.newInstance(context);
     }
 
-    private static boolean isInCall(TelecomManager telecom) throws Exception {
+    static boolean isInCall(TelecomManager telecom) throws Exception {
         return (boolean) TelecomManager.class.getMethod("isInCall").invoke(telecom);
     }
 
@@ -137,7 +143,7 @@ public final class CallBridge {
         }).start();
     }
 
-    private static AudioFormat format(int channel) {
+    static AudioFormat format(int channel) {
         return new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(channel).build();
     }
 

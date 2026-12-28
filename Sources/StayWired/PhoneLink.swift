@@ -6,7 +6,29 @@ let log = Logger(subsystem: "io.github.nsalman1996.staywired", category: "app")
 
 enum Tools {
     static let adb = find("adb", ["Library/Android/sdk/platform-tools"])
+    static let phoneHelper = Bundle.main.url(forResource: "call-bridge", withExtension: "jar")
     static let scrcpy = find("scrcpy", [".homebrew/bin"])
+
+    /// Runs a command to its end, or for 8 seconds at most.
+    static func run(_ executable: URL, _ arguments: [String], input: Data? = nil) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let process = Process(), pipe = Pipe()
+            process.executableURL = executable
+            process.arguments = arguments
+            process.standardInput = input == nil ? FileHandle.nullDevice : pipe
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            process.terminationHandler = { _ in done.resume() }
+            do {
+                try process.run()
+                if let input {
+                    try? pipe.fileHandleForWriting.write(contentsOf: input)
+                    try? pipe.fileHandleForWriting.close()
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 8) { if process.isRunning { process.terminate() } }
+            } catch { process.terminationHandler = nil; done.resume() }
+        }
+    }
 
     private static func find(_ name: String, _ homeDirs: [String]) -> URL? {
         let dirs = homeDirs.map { NSHomeDirectory() + "/" + $0 } + ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -54,6 +76,8 @@ enum Tools {
     private var phoneGuard: Guard?
     private var streamGuard: Guard?
     private var stopping = false
+    /// When off, the cable is only watched, so that it can set up a Bluetooth phone.
+    private var isEnabled = true
 
     func start() {
         guard let adb = Tools.adb, Tools.scrcpy != nil else { state = .toolsMissing; return }
@@ -89,6 +113,19 @@ enum Tools {
         stream?.waitUntilExit()
     }
 
+    func setEnabled(_ enabled: Bool) async {
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        if enabled {
+            if let serial { await openStream(serial) }
+        } else {
+            if stream != nil { await pauseMusic() }
+            phoneGuard?.dismiss()
+            phoneGuard = nil
+            stream?.terminate()
+        }
+    }
+
     private func update(_ devices: [ADBDevice]) {
         let usb = devices.filter(\.isUSB)
         guard let ready = usb.first(where: { $0.serial == serial && $0.isReady }) ?? usb.first(where: \.isReady) else {
@@ -102,7 +139,7 @@ enum Tools {
     }
 
     private func openStream(_ target: String) async {
-        guard stream == nil, !stopping, let scrcpy = Tools.scrcpy, let adb = Tools.adb else { return }
+        guard isEnabled, stream == nil, !stopping, let scrcpy = Tools.scrcpy, let adb = Tools.adb else { return }
         let process = Process()
         stream = process
         state = .connecting
@@ -145,7 +182,7 @@ enum Tools {
         streamGuard?.dismiss()
         streamGuard = nil
         onStream(nil)
-        guard !stopping, serial != nil else {
+        guard !stopping, isEnabled, serial != nil else {
             if state != .needsApproval { state = .disconnected }
             return
         }

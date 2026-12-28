@@ -2,7 +2,7 @@ import AppKit
 import StayWiredCore
 import AVFoundation
 
-/// Brings the phone's calls to this Mac's headset over the USB cable while in Phone mode.
+/// Brings the phone's calls to this Mac's headset while in Phone mode, over the cable or Bluetooth.
 /// Callers are never identified and call audio is never stored.
 @MainActor final class CallLink {
     enum State { case off, waiting, unsupported, ready }
@@ -11,31 +11,29 @@ import AVFoundation
     var onChange: () -> Void = {}
     var pausePhoneMusic: () async -> Void = {}
     var refreshMute: () -> Void = {}
-    var phoneSerial: () -> String? = { nil }
+    /// Change it only in Mac mode, when no call is here.
+    var transport: CallTransport
     var isInCall: Bool { flow.isAudioHere }
     var isCallOnPhone: Bool { flow.isActive && !flow.isAudioHere }
 
-    private static let remoteJar = "/data/local/tmp/staywired-call.jar"
-    private var flow = CallFlow()
-    private var watcher: Process?
-    private var watcherInput: Pipe?
     private struct Bridge {
-        let process = Process(), input = Pipe(), audio = CallAudio()
-        let writer = DispatchQueue(label: "io.github.nsalman1996.staywired.call-voice")
+        let audio = CallAudio()
+        let sendVoice: (Data) -> Void
     }
-    /// Waits for the music app to resume after a call, then pauses it once.
-    private static let keepPaused = "for i in $(seq 1 15); do if dumpsys media_session | grep -q state=PLAYING; then cmd media_session dispatch pause; break; fi; sleep 0.2; done"
+    private var flow = CallFlow()
+    private var isWatching = false
     private var bridge: Bridge?
     private var prepared: Bridge?
     private var failures = 0
     private let prompt = CallPrompt()
 
-    init() {
+    init(transport: CallTransport) {
+        self.transport = transport
         prompt.onAnswer = { [unowned self] in
             log.notice("calls: answered here")
             // The microphone takes a moment to open, so it starts now rather than when the call connects.
             if let prepared { startAudio(prepared) }
-            Task { await phoneCommand(["input", "keyevent", "KEYCODE_CALL"]) }
+            self.transport.answer()
         }
         prompt.onReject = { [unowned self] in
             // Outside a call this key would turn the phone's screen off.
@@ -52,49 +50,20 @@ import AVFoundation
     }
 
     func select(_ source: Source) { run(flow.select(source)) }
-    func hangUp() { Task { await phoneCommand(["input", "keyevent", "KEYCODE_ENDCALL"]) } }
+    func hangUp() { transport.hangUp() }
     func moveHere() { failures = 0; run(flow.takeHere()) }
     func moveToPhone() {
         flow.leaveOnPhone()
         closeBridge()
     }
 
-    /// Restarts the watcher after the phone reconnects.
+    /// Starts watching again after the phone reconnects.
     func poll() {
-        guard flow.source == .phone, watcher == nil, state != .unsupported else { return }
-        guard let serial = phoneSerial(), let adb = Tools.adb,
-              let jar = Bundle.main.url(forResource: "call-bridge", withExtension: "jar") else { state = .waiting; return }
-        let process = Process(), input = Pipe(), output = Pipe()
-        watcher = process
-        watcherInput = input
+        guard flow.source == .phone, !isWatching, state != .unsupported else { return }
         state = .waiting
-        Task {
-            await Self.run(adb, ["-s", serial, "push", jar.path, Self.remoteJar])
-            guard watcher === process else { return }
-            process.executableURL = adb
-            process.arguments = helper(serial, "watch")
-            process.standardInput = input
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            var pending = ""
-            output.fileHandleForReading.readabilityHandler = { handle in
-                let data = handle.availableData
-                if data.isEmpty { handle.readabilityHandler = nil; return }
-                DispatchQueue.main.async {
-                    guard self.watcher === process else { return }
-                    pending += String(decoding: data, as: UTF8.self)
-                    var lines = pending.components(separatedBy: "\n")
-                    pending = lines.removeLast()
-                    lines.forEach(self.received)
-                }
-            }
-            process.terminationHandler = { _ in DispatchQueue.main.async { self.watcherEnded(process) } }
-            do { try process.run() } catch { watcherEnded(process) }
-        }
-    }
-
-    private func helper(_ serial: String, _ mode: String) -> [String] {
-        ["-s", serial, "shell", "-T", "CLASSPATH=\(Self.remoteJar) exec app_process / staywired.CallBridge \(mode)"]
+        guard transport.isAvailable else { return }
+        isWatching = true
+        transport.watch(line: { [weak self] in self?.received($0) }, ended: { [weak self] in self?.watchEnded() })
     }
 
     private func received(_ line: String) {
@@ -118,10 +87,9 @@ import AVFoundation
         onChange()
     }
 
-    private func watcherEnded(_ process: Process) {
-        guard watcher === process else { return }
-        watcher = nil
-        watcherInput = nil
+    private func watchEnded() {
+        guard isWatching else { return }
+        isWatching = false
         closeBridge()
         discardPrepared()
         run(flow.linkLost())
@@ -130,35 +98,20 @@ import AVFoundation
 
     /// Loads the phone side while it is still ringing, which saves seconds once the call connects.
     private func prepare() {
-        guard prepared == nil, bridge == nil, let serial = phoneSerial(), let adb = Tools.adb else { return }
-        let new = Bridge(), output = Pipe(), errors = Pipe(), audio = new.audio, process = new.process
-        process.executableURL = adb
-        process.arguments = helper(serial, "bridge")
-        process.standardInput = new.input
-        process.standardOutput = output
-        process.standardError = errors
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { audio.play(data) }
-        }
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil; return }
-            log.notice("calls: bridge: \(String(decoding: data, as: UTF8.self), privacy: .public)")
-        }
-        process.terminationHandler = { _ in DispatchQueue.main.async { self.bridgeEnded(process) } }
-        do { try process.run() } catch {
-            log.error("calls: \(error.localizedDescription, privacy: .public)")
-            return
-        }
+        guard prepared == nil, bridge == nil else { return }
+        // The audio object is needed by the callback before the bridge that owns it exists.
+        let player = Relay()
+        guard let send = transport.openAudio(caller: { player.audio?.play($0) }, ended: { [weak self] in self?.bridgeEnded() }) else { return }
+        let new = Bridge(sendVoice: send)
+        player.audio = new.audio
         prepared = new
     }
 
+    private final class Relay { var audio: CallAudio? }
+
     @discardableResult private func startAudio(_ target: Bridge) -> Bool {
         do {
-            try target.audio.start { data in
-                target.writer.async { try? target.input.fileHandleForWriting.write(contentsOf: data) }
-            }
+            try target.audio.start(send: target.sendVoice)
             return true
         } catch {
             log.error("calls: \(error.localizedDescription, privacy: .public)")
@@ -170,7 +123,7 @@ import AVFoundation
         guard let old = prepared else { return }
         prepared = nil
         old.audio.stop()
-        if old.process.isRunning { old.process.terminate() }
+        transport.closeAudio()
     }
 
     private func openBridge() {
@@ -186,7 +139,7 @@ import AVFoundation
         }
         run(flow.audio(isHere: true))
         Task {
-            while bridge?.process === new.process {
+            while bridge?.audio === new.audio {
                 try? await Task.sleep(for: .seconds(3))
                 let peaks = new.audio.takePeaks()
                 log.notice("calls: loudest sample, caller \(peaks.caller), your voice \(peaks.voice)")
@@ -198,14 +151,14 @@ import AVFoundation
         guard let old = bridge else { return }
         bridge = nil
         old.audio.stop()
-        if old.process.isRunning { old.process.terminate() }
+        transport.closeAudio()
         run(flow.audio(isHere: false))
     }
 
-    private func bridgeEnded(_ process: Process) {
-        if prepared?.process === process { discardPrepared() }
-        guard bridge?.process === process else { return }
-        log.notice("calls: bridge ended with status \(process.terminationStatus)")
+    private func bridgeEnded() {
+        discardPrepared()
+        guard bridge != nil else { return }
+        log.notice("calls: call audio ended")
         closeBridge()
         failures += 1
         Task {
@@ -223,10 +176,8 @@ import AVFoundation
             case .disconnect:
                 closeBridge()
                 discardPrepared()
-                let old = watcher
-                watcher = nil
-                watcherInput = nil
-                if old?.isRunning == true { old?.terminate() }
+                isWatching = false
+                transport.stopWatching()
                 state = .off
             case .showPrompt: prompt.show(liveMicrophone: HAL.microphoneUsers())
             case .showInCall: prompt.showInCall()
@@ -235,31 +186,10 @@ import AVFoundation
             case .refreshMute: refreshMute()
             case .moveHere: openBridge()
             case .prepare: prepare()
-            case .keepMusicPaused: Task { await phoneCommand([Self.keepPaused]) }
+            case .keepMusicPaused: transport.keepMusicPaused()
             }
         }
         if !actions.isEmpty { onChange() }
-    }
-
-    private func phoneCommand(_ command: [String]) async {
-        guard let adb = Tools.adb, let serial = phoneSerial() else { return }
-        await Self.run(adb, ["-s", serial, "shell"] + command)
-    }
-
-    private static func run(_ executable: URL, _ arguments: [String]) async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let process = Process()
-            process.executableURL = executable
-            process.arguments = arguments
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            process.terminationHandler = { _ in done.resume() }
-            do {
-                try process.run()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
-            } catch { process.terminationHandler = nil; done.resume() }
-        }
     }
 }
 

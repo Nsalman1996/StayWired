@@ -1,0 +1,408 @@
+package staywired;
+
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
+import android.content.Context;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.os.Looper;
+import android.telecom.TelecomManager;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Serves the phone's music and calls over a private Bluetooth link. Started once over the cable, it keeps running after
+ * the cable is removed. A computer must be paired and must also know the key set up over the cable.
+ *
+ * Frames are a type byte, a 16-bit length and a payload.
+ * To the computer: N nonce, A proof, S call status, M Opus music, C caller's voice, P still here.
+ * To the phone: A nonce and proof, X command, V your voice, P still here.
+ */
+public final class Agent {
+    private static final UUID SERVICE = UUID.fromString("7b1d5c1e-6f3a-4c59-9a57-53746179576a");
+    private static final int REMOTE_SUBMIX = 8, MUSIC_RATE = 48000, MUSIC_BLOCK = 960 * 4, VOICE_BLOCK = 640;
+    private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 40;
+
+    private static AudioManager audio;
+    private static TelecomManager telecom;
+    private static byte[] key;
+
+    public static void main(String[] args) {
+        try {
+            key = hex(System.getenv("STAYWIRED_KEY"));
+            if (key.length != 32) throw new IllegalArgumentException("missing key");
+            audio = CallBridge.audioManager();
+            telecom = CallBridge.telecom();
+            Constructor<BluetoothManager> constructor = BluetoothManager.class.getDeclaredConstructor(Context.class);
+            constructor.setAccessible(true);
+            BluetoothAdapter adapter = constructor.newInstance(CallBridge.context()).getAdapter();
+            new Thread(() -> serve(adapter)).start();
+            Looper.loop();
+        } catch (Throwable error) {
+            log("error: " + error);
+            System.exit(1);
+        }
+    }
+
+    private static void serve(BluetoothAdapter adapter) {
+        while (true) {
+            // Reopened each time, because turning Bluetooth off and on closes it.
+            try (BluetoothServerSocket server = adapter.listenUsingRfcommWithServiceRecord("StayWired", SERVICE)) {
+                log("listening");
+                while (true) {
+                    BluetoothSocket socket = server.accept();
+                    try {
+                        new Session(socket).run();
+                    } catch (Exception error) {
+                        log("session ended: " + error);
+                    }
+                }
+            } catch (Exception error) {
+                log("bluetooth: " + error);
+                sleep(5000);
+            }
+        }
+    }
+
+    private static final class Session {
+        private final BluetoothSocket socket;
+        private final DataInputStream in;
+        private final DataOutputStream out;
+        private final ArrayDeque<byte[]> urgent = new ArrayDeque<>(), music = new ArrayDeque<>();
+        private volatile boolean open = true, trusted;
+        private volatile long lastHeard = System.currentTimeMillis();
+        private volatile Call call;
+
+        Session(BluetoothSocket socket) throws IOException {
+            this.socket = socket;
+            in = new DataInputStream(socket.getInputStream());
+            out = new DataOutputStream(socket.getOutputStream());
+        }
+
+        void run() throws Exception {
+            Thread watchdog = new Thread(this::watchForLoss);
+            watchdog.start();
+            try {
+                if (!prove()) { log("rejected a computer without the key"); return; }
+                trusted = true;
+                log("connected");
+                start(this::writeFrames);
+                start(this::sendMusic);
+                start(this::reportCalls);
+                read();
+            } finally {
+                close("link closed");
+                watchdog.join(5000);
+            }
+        }
+
+        private void start(Runnable work) {
+            new Thread(() -> {
+                try { work.run(); } catch (Throwable error) { close("error: " + error); }
+            }).start();
+        }
+
+        /** Each side proves it knows the key without sending it. */
+        private boolean prove() throws Exception {
+            byte[] mine = new byte[16];
+            new SecureRandom().nextBytes(mine);
+            out.write(frame('N', mine));
+            if (in.readUnsignedByte() != 'A' || in.readUnsignedShort() != 48) return false;
+            byte[] theirs = new byte[16], proof = new byte[32];
+            in.readFully(theirs);
+            in.readFully(proof);
+            if (!MessageDigest.isEqual(proof, sign("computer", mine, theirs))) return false;
+            out.write(frame('A', sign("phone", mine, theirs)));
+            return true;
+        }
+
+        private void watchForLoss() {
+            while (open) {
+                sleep(500);
+                if (System.currentTimeMillis() - lastHeard > LOST_AFTER_MS) close("computer out of reach");
+                else if (trusted) send('P', new byte[0]);
+            }
+        }
+
+        /** Music is paused while the speaker is still silenced, so it never comes out loud. */
+        private void close(String reason) {
+            synchronized (this) {
+                if (!open) return;
+                open = false;
+            }
+            log(reason);
+            if (trusted) {
+                shell("cmd media_session dispatch pause");
+                sleep(300);
+            }
+            Call current = call;
+            if (current != null) current.stop();
+            synchronized (urgent) { urgent.notifyAll(); }
+            try { socket.close(); } catch (IOException ignored) { }
+        }
+
+        void send(char type, byte[] payload) {
+            synchronized (urgent) {
+                if (type == 'M') {
+                    // Dropping late music keeps it from drifting further and further behind.
+                    if (music.size() >= MAX_QUEUED_MUSIC) music.removeFirst();
+                    music.add(frame(type, payload));
+                } else if (urgent.size() < 100) {
+                    urgent.add(frame(type, payload));
+                }
+                urgent.notifyAll();
+            }
+        }
+
+        private void writeFrames() {
+            try {
+                while (true) {
+                    byte[] next;
+                    synchronized (urgent) {
+                        while (open && urgent.isEmpty() && music.isEmpty()) urgent.wait();
+                        if (!open) return;
+                        next = urgent.isEmpty() ? music.removeFirst() : urgent.removeFirst();
+                    }
+                    out.write(next);
+                }
+            } catch (IOException | InterruptedException error) {
+                close("link lost");
+            }
+        }
+
+        private void read() throws IOException {
+            while (open) {
+                int type = in.readUnsignedByte();
+                byte[] payload = new byte[in.readUnsignedShort()];
+                in.readFully(payload);
+                lastHeard = System.currentTimeMillis();
+                if (type == 'V') {
+                    Call current = call;
+                    if (current != null) current.speak(payload);
+                } else if (type == 'X') {
+                    command(new String(payload, StandardCharsets.UTF_8));
+                }
+            }
+        }
+
+        private void command(String name) {
+            switch (name) {
+                case "pause": start(() -> shell("cmd media_session dispatch pause")); break;
+                case "answer": start(() -> shell("input keyevent KEYCODE_CALL")); break;
+                // Outside a call this key would turn the screen off.
+                case "end": start(() -> { if (audio.getMode() != AudioManager.MODE_NORMAL) shell("input keyevent KEYCODE_ENDCALL"); }); break;
+                case "keep-paused": start(this::keepPaused); break;
+                case "call-start":
+                    if (call == null) {
+                        call = new Call(this);
+                        start(call::run);
+                    }
+                    break;
+                case "call-stop":
+                    Call current = call;
+                    if (current != null) current.stop();
+                    break;
+                default: log("unknown command");
+            }
+        }
+
+        /** Waits for the music app to resume after a call, then pauses it once. */
+        private void keepPaused() {
+            shell("for i in $(seq 1 15); do if dumpsys media_session | grep -q state=PLAYING; then cmd media_session dispatch pause; break; fi; sleep 0.2; done");
+        }
+
+        /** Capturing the output also silences the phone's own speaker. */
+        private void sendMusic() {
+            AudioFormat format = new AudioFormat.Builder().setSampleRate(MUSIC_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
+            AudioRecord record = new AudioRecord.Builder().setContext(CallBridge.context()).setAudioSource(REMOTE_SUBMIX)
+                    .setAudioFormat(format).setBufferSizeInBytes(MUSIC_BLOCK * 8).build();
+            MediaCodec encoder = null;
+            try {
+                encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
+                MediaFormat opus = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, MUSIC_RATE, 2);
+                opus.setInteger(MediaFormat.KEY_BIT_RATE, 128000);
+                opus.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MUSIC_BLOCK);
+                encoder.configure(opus, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                encoder.start();
+                record.startRecording();
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                byte[] block = new byte[MUSIC_BLOCK];
+                long frames = 0;
+                int quiet = 0;
+                while (open) {
+                    int filled = 0;
+                    while (filled < block.length) {
+                        int count = record.read(block, filled, block.length - filled);
+                        if (count <= 0) throw new IOException("music capture stopped: " + count);
+                        filled += count;
+                    }
+                    quiet = isSilent(block) ? quiet + 1 : 0;
+                    // Nothing is sent while nothing plays, which leaves the link to calls and saves power.
+                    if (quiet > 50 || call != null) continue;
+                    int input = encoder.dequeueInputBuffer(100000);
+                    if (input >= 0) {
+                        ByteBuffer buffer = encoder.getInputBuffer(input);
+                        buffer.clear();
+                        buffer.put(block);
+                        encoder.queueInputBuffer(input, 0, block.length, frames * 1000000 / MUSIC_RATE, 0);
+                        frames += 960;
+                    }
+                    int output;
+                    while ((output = encoder.dequeueOutputBuffer(info, 0)) >= 0) {
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                            byte[] packet = new byte[info.size];
+                            ByteBuffer buffer = encoder.getOutputBuffer(output);
+                            buffer.position(info.offset);
+                            buffer.get(packet);
+                            send('M', packet);
+                        }
+                        encoder.releaseOutputBuffer(output, false);
+                    }
+                }
+            } catch (IOException error) {
+                close("error: " + error);
+            } finally {
+                record.release();
+                if (encoder != null) encoder.release();
+            }
+        }
+
+        private void reportCalls() {
+            try {
+                send('S', text("version " + System.getenv("STAYWIRED_VERSION")));
+                send('S', text("supported " + AudioManager.class.getMethod("isPstnCallAudioInterceptable").invoke(audio)));
+                int last = -1;
+                while (open) {
+                    int raw = audio.getMode(), mode = CallBridge.callMode(raw);
+                    // A redirected call hides its end from the audio mode.
+                    if (raw != mode && !CallBridge.isInCall(telecom)) {
+                        mode = AudioManager.MODE_NORMAL;
+                        Call current = call;
+                        if (current != null) current.stop();
+                    }
+                    if (mode != last) send('S', text("mode " + mode));
+                    last = mode;
+                    sleep(200);
+                }
+            } catch (Exception error) {
+                close("error: " + error);
+            }
+        }
+    }
+
+    /** One call's audio. Created while the phone rings; it waits for the call to connect. */
+    private static final class Call {
+        private final Session session;
+        private volatile boolean active = true;
+        private volatile AudioTrack voice;
+
+        Call(Session session) { this.session = session; }
+
+        void stop() { active = false; }
+
+        void speak(byte[] coded) {
+            AudioTrack track = voice;
+            if (track == null) return;
+            byte[] pcm = MuLaw.decode(coded);
+            // Never waits, so a slow call cannot hold up commands.
+            try { track.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING); } catch (IllegalStateException callEnded) { }
+        }
+
+        void run() {
+            AudioRecord caller = null;
+            AudioTrack track = null;
+            boolean redirected = false;
+            try {
+                while (active && audio.getMode() != AudioManager.MODE_IN_CALL && audio.getMode() != AudioManager.MODE_IN_COMMUNICATION) sleep(20);
+                if (!active) return;
+                if (CallBridge.isInCall(telecom)) {
+                    int mode = audio.getMode() == AudioManager.MODE_IN_COMMUNICATION ? CallBridge.MODE_COMMUNICATION_REDIRECT : CallBridge.MODE_CALL_REDIRECT;
+                    audio.setMode(mode);
+                    redirected = true;
+                    for (int i = 0; i < 25 && audio.getMode() != mode; i++) sleep(20);
+                    log("phone silenced: " + (audio.getMode() == mode));
+                }
+                caller = (AudioRecord) AudioManager.class.getMethod("getCallDownlinkExtractionAudioRecord", AudioFormat.class)
+                        .invoke(audio, CallBridge.format(AudioFormat.CHANNEL_IN_MONO));
+                track = (AudioTrack) AudioManager.class.getMethod("getCallUplinkInjectionAudioTrack", AudioFormat.class)
+                        .invoke(audio, CallBridge.format(AudioFormat.CHANNEL_OUT_MONO));
+                caller.startRecording();
+                track.play();
+                voice = track;
+                log("call audio ready");
+                Loudness loudness = new Loudness();
+                byte[] block = new byte[VOICE_BLOCK];
+                int count;
+                while (active && (count = caller.read(block, 0, block.length)) > 0) {
+                    loudness.apply(block, count);
+                    session.send('C', MuLaw.encode(block, count));
+                }
+            } catch (Exception error) {
+                log("call: " + (error.getCause() != null ? error.getCause() : error));
+            } finally {
+                voice = null;
+                if (track != null) track.release();
+                if (caller != null) caller.release();
+                if (redirected) audio.setMode(AudioManager.MODE_NORMAL);
+                session.call = null;
+                session.send('S', text("call-audio ended"));
+            }
+        }
+    }
+
+    private static boolean isSilent(byte[] block) {
+        for (byte b : block) if (b != 0) return false;
+        return true;
+    }
+
+    private static byte[] frame(char type, byte[] payload) {
+        return ByteBuffer.allocate(3 + payload.length).put((byte) type).putShort((short) payload.length).put(payload).array();
+    }
+
+    private static byte[] sign(String role, byte[] phoneNonce, byte[] computerNonce) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key, "HmacSHA256"));
+        mac.update(text(role));
+        mac.update(phoneNonce);
+        return mac.doFinal(computerNonce);
+    }
+
+    private static byte[] hex(String text) {
+        byte[] bytes = new byte[text == null ? 0 : text.length() / 2];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(text.substring(i * 2, i * 2 + 2), 16);
+        return bytes;
+    }
+
+    private static byte[] text(String text) { return text.getBytes(StandardCharsets.UTF_8); }
+
+    private static void shell(String command) {
+        try {
+            new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start().waitFor();
+        } catch (IOException | InterruptedException error) {
+            log("command: " + error);
+        }
+    }
+
+    private static void sleep(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
+    }
+
+    private static void log(String text) { System.out.println(text); }
+}

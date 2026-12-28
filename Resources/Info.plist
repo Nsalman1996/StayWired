@@ -11,4 +11,5 @@
 <key>NSAudioCaptureUsageDescription</key><string>Used to mute the source you are not listening to. Audio is never recorded.</string>
 <key>NSCameraUsageDescription</key><string>macOS treats a wired iPhone as a camera. Only its audio is played; video is never used.</string>
 <key>NSMicrophoneUsageDescription</key><string>Sends your voice to phone calls you take on this Mac, and plays a wired iPhone's audio. Nothing is recorded.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Connects to your phone when you choose Bluetooth instead of the cable.</string>
 </dict></plist>

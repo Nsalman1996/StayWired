@@ -2,14 +2,24 @@ import AppKit
 import StayWiredCore
 import Carbon.HIToolbox
 
+enum Connection: String, CaseIterable {
+    static let savedKey = "connection"
+    case cable, bluetooth
+    var label: String { self == .cable ? "Cable" : "Bluetooth" }
+}
+
 @MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, MusicControl {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let gate = TapGate()
     private let fader = VolumeFader()
     private let phone = PhoneLink()
     private let iPhone = IPhoneLink()
-    private let calls = CallLink()
-    private var isPhoneReady: Bool { phone.state == .streaming || iPhone.state == .streaming }
+    private let bluetooth = BluetoothLink()
+    private lazy var cableCalls = CableCallTransport(serial: { [phone] in phone.serial })
+    private lazy var calls = CallLink(transport: cableCalls)
+    private var connection = Connection(rawValue: UserDefaults.standard.string(forKey: Connection.savedKey) ?? "") ?? .cable
+    private var isAndroidReady: Bool { connection == .cable ? phone.state == .streaming : bluetooth.state == .streaming }
+    private var isPhoneReady: Bool { isAndroidReady || iPhone.state == .streaming }
     private lazy var switcher = Switcher(gate: gate, music: self, fader: fader)
     private lazy var hotKey = HotKey { [unowned self] in
         log.notice("shortcut pressed")
@@ -30,22 +40,32 @@ import Carbon.HIToolbox
             gate.phoneStreamPID = pid
             do { try gate.refresh() } catch { report(error) }
         }
-        gate.onSilence = { [iPhone] silenced in iPhone.isAudible = silenced != .phone }
+        gate.onSilence = { [iPhone, bluetooth] silenced in
+            iPhone.isAudible = silenced != .phone
+            bluetooth.isAudible = silenced != .phone
+        }
         iPhone.onChange = { [unowned self] in
             // Rebuilt so this app's own audio session is left out of the Mac mute.
             if iPhone.state == .streaming { do { try gate.refresh() } catch { report(error) } }
             render()
         }
         calls.onChange = { [unowned self] in render() }
-        calls.phoneSerial = { [phone] in phone.serial }
-        calls.pausePhoneMusic = { [phone] in await phone.pauseMusic() }
+        bluetooth.cableSerial = { [phone] in phone.serial }
+        bluetooth.shouldPauseOnConnect = { [unowned self] in switcher.current == .mac }
+        bluetooth.onChange = { [unowned self] in render() }
+        bluetooth.onAudioStarted = { [unowned self] in do { try gate.refresh() } catch { report(error) } }
+        calls.pausePhoneMusic = { [unowned self] in await pauseMusic(on: .phone) }
         calls.refreshMute = { [unowned self] in do { try gate.refresh() } catch { report(error) } }
         registerShortcut()
         signal(SIGPIPE, SIG_IGN)
         on(SIGTERM) { NSApp.terminate(nil) }
         on(SIGINT) { NSApp.terminate(nil) }
         on(SIGUSR1) { [unowned self] in toggle() }
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in MainActor.assumeIsolated { self.iPhone.poll(); self.calls.poll(); self.render() } }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in MainActor.assumeIsolated { self.iPhone.poll(); self.bluetooth.poll(); self.calls.poll(); self.render() } }
+        if connection == .bluetooth {
+            calls.transport = bluetooth
+            Task { await phone.setEnabled(false); bluetooth.start() }
+        }
         phone.start()
         iPhone.start()
         render()
@@ -56,6 +76,7 @@ import Carbon.HIToolbox
             await fader.fadeOut()
             if switcher.current == .phone { MacMusic.pause() }
             calls.select(.mac)
+            await bluetooth.stop()
             await phone.stop()
             iPhone.stop()
             gate.release()
@@ -67,7 +88,7 @@ import Carbon.HIToolbox
 
     func pauseMusic(on source: Source) async {
         switch source {
-        case .phone: await phone.pauseMusic()
+        case .phone: if connection == .cable { await phone.pauseMusic() } else { bluetooth.pauseMusic() }
         case .mac: log.notice("mac pause sent: \(MacMusic.pause())")
         }
     }
@@ -93,7 +114,7 @@ import Carbon.HIToolbox
                 log.notice("now playing from \(source.rawValue, privacy: .public)")
             } catch SwitchError.phoneNotConnected {
                 NSSound.beep()
-                showNotice(phone.state == .connecting ? "Phone connecting…" : "Phone not connected")
+                showNotice((connection == .cable ? phone.state == .connecting : bluetooth.state == .connecting) ? "Phone connecting…" : "Phone not connected")
                 log.notice("refused: phone not connected")
             } catch { report(error) }
             render()
@@ -166,6 +187,13 @@ import Carbon.HIToolbox
             add(shortcuts, shortcut.label, #selector(pickShortcut), checked: shortcut == hotKey.shortcut)
             shortcuts.items.last?.tag = index
         }
+        let connections = NSMenu()
+        for option in Connection.allCases {
+            add(connections, option.label, #selector(pickConnection), checked: option == connection)
+            connections.items.last?.representedObject = option.rawValue
+        }
+        add(menu, "Connection", nil)
+        menu.items.last?.submenu = connections
         add(menu, "Shortcut", nil)
         menu.items.last?.submenu = shortcuts
         add(menu, "Use an iPhone", #selector(toggleIPhone), checked: iPhone.isEnabled)
@@ -173,8 +201,42 @@ import Carbon.HIToolbox
         add(menu, "Quit", #selector(quit))
     }
 
+    /// Always goes through Mac mode, so a change of connection can never play out loud.
+    private func use(_ new: Connection) {
+        guard new != connection, !switcher.isSwitching else { return }
+        Task {
+            if switcher.current == .phone {
+                do { try await switcher.select(.mac) } catch { return report(error) }
+                calls.select(.mac)
+            }
+            connection = new
+            UserDefaults.standard.set(new.rawValue, forKey: Connection.savedKey)
+            log.notice("connection: \(new.rawValue, privacy: .public)")
+            switch new {
+            case .cable:
+                calls.transport = cableCalls
+                await bluetooth.stop()
+                await phone.setEnabled(true)
+            case .bluetooth:
+                calls.transport = bluetooth
+                await phone.setEnabled(false)
+                bluetooth.start()
+            }
+            render()
+        }
+    }
+
     private var status: String {
-        switch phone.state {
+        if connection == .bluetooth {
+            return switch bluetooth.state {
+            case .off, .connecting: "Connecting over Bluetooth…"
+            case .needsPermission: "Allow Bluetooth in System Settings"
+            case .notPaired: "Pair the phone in System Settings → Bluetooth"
+            case .needsCable: "Plug in the cable once to set up Bluetooth"
+            case .streaming: "Phone connected over Bluetooth"
+            }
+        }
+        return switch phone.state {
         case .toolsMissing: "adb or scrcpy not found"
         case .disconnected: "No Android phone connected"
         case .needsApproval: "Unlock the phone and allow USB debugging"
@@ -210,6 +272,9 @@ import Carbon.HIToolbox
         menu.addItem(entry)
     }
 
+    @objc private func pickConnection(_ sender: NSMenuItem) {
+        if let new = (sender.representedObject as? String).flatMap(Connection.init) { use(new) }
+    }
     @objc private func switchNow() { toggle() }
     @objc private func pickShortcut(_ sender: NSMenuItem) { registerShortcut(Shortcut.all[sender.tag]); render() }
     @objc private func pickPhone() { select(.phone) }
