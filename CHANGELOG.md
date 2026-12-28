@@ -1,6 +1,6 @@
 # Changelog
 
-None of these versions has been published to npm yet.
+0.7.1 is the first version on npm. Earlier versions were never published.
 
 ## 0.7.1
 

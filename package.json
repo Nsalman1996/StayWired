@@ -47,5 +47,14 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Nsalman1996/StayWired.git"
+  },
+  "author": "Mohamed Salman",
+  "homepage": "https://github.com/Nsalman1996/StayWired#readme",
+  "bugs": {
+    "url": "https://github.com/Nsalman1996/StayWired/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }
