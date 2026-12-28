@@ -35,8 +35,9 @@ Android has a system feature that hands call audio to a trusted program, and `ad
 1. In Phone mode, the helper reports when the phone rings.
 2. While it rings, a second copy loads and waits, so the audio is ready when the call connects.
 3. **Allow** presses the phone's answer key. **Reject** presses its hang-up key.
-4. Quiet callers are boosted up to 5 times, and loud ones are limited so they don't distort.
-5. After the call, Android may resume the music. The app waits up to about 3 seconds for that and pauses it once.
+4. The phone's own speaker and microphone are disconnected from the call. Android reconnects them if the app closes or the cable comes out.
+5. Quiet callers are boosted up to 5 times, and loud ones are limited so they don't distort.
+6. After the call, Android may resume the music. The app waits up to about 3 seconds for that and pauses it once.
 
 ### Why not Bluetooth?
 

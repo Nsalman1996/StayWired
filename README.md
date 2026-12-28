@@ -84,7 +84,7 @@ Calls work in Phone mode. The menu shows **Calls: ready** when they are availabl
 
 - **Allow** answers the call, pauses the phone's music, and uses the computer's headset and microphone. The music stays paused afterwards.
 - **Reject** declines the call.
-- **A call you are already on** moves to the headset when you switch to Phone, and goes back to the phone when you switch away.
+- **A call you are already on** moves to the headset when you switch to Phone, and goes back to the phone when you switch away. While it is on the headset, the phone's own speaker and microphone are silent.
 - **During a call,** the menu can move it to the phone or hang up. On Linux, use the commands below.
 
 Allow microphone access if your system asks. Calls use the USB cable, not Bluetooth. Not every phone allows this; the menu says so if yours does not. WhatsApp and similar app calls have not been tested.

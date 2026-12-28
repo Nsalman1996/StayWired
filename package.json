@@ -1,6 +1,6 @@
 {
   "name": "staywired",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "One wired earphone for your phone and computer. Switch music and calls between them with two keys, over USB-C. No Bluetooth, no charging.",
   "type": "module",
   "bin": {

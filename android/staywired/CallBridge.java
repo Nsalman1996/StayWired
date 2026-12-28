@@ -9,6 +9,7 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.os.Looper;
+import android.telecom.TelecomManager;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -24,6 +25,9 @@ import java.lang.reflect.InvocationTargetException;
 public final class CallBridge {
     private static final int RATE = 16000, CHUNK = 640, SHELL_UID = 2000;
     private static final String SHELL = "com.android.shell";
+    /** Call audio goes to this program only: the phone's own speaker and microphone are disconnected. */
+    private static final int MODE_CALL_REDIRECT = 5, MODE_COMMUNICATION_REDIRECT = 6;
+    private static Context context;
 
     private static final class ShellContext extends ContextWrapper {
         ShellContext(Context base) { super(base); }
@@ -40,7 +44,8 @@ public final class CallBridge {
             AudioManager audio = audioManager();
             if (args.length > 0 && args[0].equals("probe")) {
                 System.err.println("mode=" + audio.getMode() + " callAudioSupported="
-                        + AudioManager.class.getMethod("isPstnCallAudioInterceptable").invoke(audio));
+                        + AudioManager.class.getMethod("isPstnCallAudioInterceptable").invoke(audio)
+                        + " inCall=" + isInCall(telecom()));
             } else if (args.length > 0 && args[0].equals("watch")) {
                 watch(audio);
             } else {
@@ -59,7 +64,7 @@ public final class CallBridge {
         Looper.prepareMainLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Object thread = threadClass.getMethod("systemMain").invoke(null);
-        Context context = new ShellContext((Context) threadClass.getMethod("getSystemContext").invoke(thread));
+        context = new ShellContext((Context) threadClass.getMethod("getSystemContext").invoke(thread));
         Application application = new Application();
         Field base = ContextWrapper.class.getDeclaredField("mBase");
         base.setAccessible(true);
@@ -82,12 +87,54 @@ public final class CallBridge {
         ending.start();
         int last = -1;
         while (true) {
-            int mode = audio.getMode();
+            int mode = callMode(audio.getMode());
             if (mode != last) System.out.println("mode " + mode);
             if (System.out.checkError()) System.exit(0);
             last = mode;
             Thread.sleep(200);
         }
+    }
+
+    /** Reports a redirected call as the call it is. */
+    private static int callMode(int mode) {
+        if (mode == MODE_CALL_REDIRECT) return AudioManager.MODE_IN_CALL;
+        return mode == MODE_COMMUNICATION_REDIRECT ? AudioManager.MODE_IN_COMMUNICATION : mode;
+    }
+
+    private static TelecomManager telecom() throws Exception {
+        Constructor<TelecomManager> constructor = TelecomManager.class.getDeclaredConstructor(Context.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(context);
+    }
+
+    private static boolean isInCall(TelecomManager telecom) throws Exception {
+        return (boolean) TelecomManager.class.getMethod("isInCall").invoke(telecom);
+    }
+
+    /**
+     * Silences the phone's own speaker and microphone for this call. Android undoes it when this process ends.
+     * The redirect hides the end of the call from the audio mode, so the call service is watched instead.
+     */
+    private static void silencePhone(AudioManager audio) throws Exception {
+        TelecomManager telecom = telecom();
+        if (!isInCall(telecom)) {
+            System.err.println("this app's calls cannot be silenced on the phone");
+            return;
+        }
+        int redirect = audio.getMode() == AudioManager.MODE_IN_COMMUNICATION ? MODE_COMMUNICATION_REDIRECT : MODE_CALL_REDIRECT;
+        audio.setMode(redirect);
+        for (int i = 0; i < 25 && audio.getMode() != redirect; i++) Thread.sleep(20);
+        System.err.println("phone silenced: " + (audio.getMode() == redirect));
+        new Thread(() -> {
+            try {
+                while (isInCall(telecom)) Thread.sleep(200);
+                System.err.println("call ended");
+                System.exit(0);
+            } catch (Exception error) {
+                System.err.println("error: " + error);
+                System.exit(1);
+            }
+        }).start();
     }
 
     private static AudioFormat format(int channel) {
@@ -123,6 +170,7 @@ public final class CallBridge {
     }
 
     private static void carryCaller(AudioManager audio) throws Exception {
+        silencePhone(audio);
         AudioRecord caller = (AudioRecord) AudioManager.class.getMethod("getCallDownlinkExtractionAudioRecord", AudioFormat.class)
                 .invoke(audio, format(AudioFormat.CHANNEL_IN_MONO));
         AudioTrack track = (AudioTrack) AudioManager.class.getMethod("getCallUplinkInjectionAudioTrack", AudioFormat.class)

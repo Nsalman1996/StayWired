@@ -2,6 +2,10 @@
 
 None of these versions has been published to npm yet.
 
+## 0.7.1
+
+- During a call on the computer, the phone's own speaker and microphone are silenced. Before, a call answered on the phone could be heard on both.
+
 ## 0.7.0
 
 - The project is now called StayWired. The command is `staywired`.
