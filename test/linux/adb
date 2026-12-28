@@ -1,0 +1,26 @@
+#!/bin/bash
+# Stands in for adb: one USB phone, connected while /tmp/phone exists.
+case "$1" in
+  track-devices) last=none
+    while sleep 0.1; do
+      now=$([ -e /tmp/phone ] && printf 'FAKE123\tdevice')
+      if [ "$now" != "$last" ]; then
+        if [ -n "$now" ]; then printf '%04x%s\n' $((${#now} + 1)) "$now"; else printf '0000'; fi
+        last=$now
+      fi
+    done ;;
+  devices) printf 'List of devices attached\n'; [ -e /tmp/phone ] && printf 'FAKE123\tdevice\n' ;;
+  -s) case "$*" in
+      *"CallBridge watch"*)
+        echo 'supported true'
+        ( last=; while sleep 0.1; do now=$(cat /tmp/mode 2>/dev/null || echo 0); [ "$now" != "$last" ] && echo "mode $now"; last=$now; done ) & poller=$!
+        trap 'kill $poller' EXIT; trap exit TERM
+        cat >/dev/null <&0 & wait $! ;;
+      *"CallBridge bridge"*) cat /tmp/caller.raw & player=$!; trap 'kill $player; exit' TERM; cat > /tmp/uplink.raw <&0 & wait ;;
+      *KEYCODE_CALL*) echo 2 > /tmp/mode ;;
+      *KEYCODE_ENDCALL*) echo 0 > /tmp/mode ;;
+      *"read x"*) read -r x || echo guard-pause >> /tmp/adb.log ;;
+      *) echo "$*" >> /tmp/adb.log ;;
+    esac ;;
+  *) case "$*" in *"read x"*) read -r x || echo guard-pause >> /tmp/adb.log ;; *) echo "$*" >> /tmp/adb.log ;; esac ;;
+esac

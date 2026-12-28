@@ -1,0 +1,34 @@
+# Changelog
+
+None of these versions has been published to npm yet.
+
+## 0.6.0
+
+- The shortcut is now two keys: Option + S on macOS, Alt+Q on Windows.
+- Call audio starts sooner after you press Allow.
+- Quiet callers are louder.
+- Music stays paused after a call.
+
+## 0.5.0
+
+- Phone calls, the Allow and Reject popup, one-click switching and shortcut choices on Windows and Linux.
+
+## 0.4.1
+
+- The call popup has Allow and Reject buttons.
+
+## 0.4.0
+
+- Phone calls on a Mac over the USB cable. This replaces the Bluetooth attempt in 0.3, which macOS blocks.
+
+## 0.3.1
+
+- Switch to Phone / Mac in the menu bar, a choice of shortcuts, and a visible reason when a switch is refused.
+
+## 0.2.0
+
+- Windows and Linux support, iPhone music on a Mac, and the animation.
+
+## 0.1.0
+
+- First version: Android music on a Mac over USB-C, with one switch.

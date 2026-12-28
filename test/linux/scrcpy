@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stands in for scrcpy: plays a 440 Hz tone as the phone.
+[ "$1" = --version ] && { echo 'scrcpy 4.1 <https://github.com/Genymobile/scrcpy>'; exit; }
+exec paplay /tmp/phone.wav

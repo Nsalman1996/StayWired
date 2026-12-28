@@ -1,0 +1,48 @@
+{
+  "name": "usb-audio-switch",
+  "version": "0.6.0",
+  "description": "Hear your phone or your computer through one headset, and take phone calls on it. USB-C audio with a two-key switch that silences the other device.",
+  "type": "module",
+  "bin": {
+    "usb-audio-switch": "bin/cli.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "Resources/call-bridge.jar",
+    "build/Audio Switch.app",
+    "docs",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "./build.sh",
+    "animation": "node scripts/animation.js",
+    "test": "node --test test/*.test.js && swift test",
+    "test:linux": "./scripts/test-linux.sh",
+    "prepublishOnly": "npm test && npm run build",
+    "build:call-bridge": "./scripts/build-call-bridge.sh"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "audio",
+    "usb-c",
+    "scrcpy",
+    "android",
+    "iphone",
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nsalman1996/usb-audio-switch.git"
+  }
+}

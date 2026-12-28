@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.audio-switch</string>
+<key>CFBundleName</key><string>Audio Switch</string>
+<key>CFBundleExecutable</key><string>AudioSwitch</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>LSUIElement</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>Used to mute the source you are not listening to. Audio is never recorded.</string>
+<key>NSCameraUsageDescription</key><string>macOS treats a wired iPhone as a camera. Only its audio is played; video is never used.</string>
+<key>NSMicrophoneUsageDescription</key><string>Sends your voice to phone calls you take on this Mac, and plays a wired iPhone's audio. Nothing is recorded.</string>
+</dict></plist>
