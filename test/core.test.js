@@ -62,6 +62,7 @@ class FakeAudio extends EventEmitter {
   showState() {}
   isCallStream() { return false }
   showCall() {}
+  showInCall() {}
   hideCall() {}
   async getVolume() { return {} }
   async setVolume() {}
@@ -115,8 +116,8 @@ test('phone mode takes calls here and pauses music', () => {
   assert.deepEqual(flow.linked(), [])
   assert.deepEqual(flow.ringing(true), ['showPrompt', 'prepare'])
   assert.deepEqual([...flow.ringing(false), ...flow.active(true)], ['hidePrompt', 'moveHere'])
-  assert.deepEqual(flow.audio(true), ['hidePrompt', 'pausePhoneMusic'])
-  flow.audio(false)
+  assert.deepEqual(flow.audio(true), ['showInCall', 'pausePhoneMusic'])
+  assert.deepEqual(flow.audio(false), ['hidePrompt'])
   assert.deepEqual(flow.active(false), ['keepMusicPaused'])
   assert.deepEqual(flow.select('computer'), ['hidePrompt', 'disconnect'])
 })

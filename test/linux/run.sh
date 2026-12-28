@@ -59,8 +59,9 @@ uplink=$(tail -c 32000 /tmp/uplink.raw | ffmpeg -hide_banner -f s16le -ar 16000 
 check 'call: your voice reaches the caller' "$([ -n "$uplink" ] && [ "$uplink" -lt 45 ] && echo yes || echo "no ($uplink dB)")" yes
 cli call-phone; sleep 0.5; check 'call: moves to the phone' "$(heard)" phone
 cli call-here; sleep 1; check 'call: moves back here' "$(heard)" 'phone caller'
-cli reject; sleep 1; check 'call: hang up ends it' "$(cat /tmp/mode) $(heard)" '0 phone'
-echo reject > /tmp/press; echo 1 > /tmp/mode; sleep 2
+check 'call: popup offers End call' "$(grep -c 'action=hangup=End call' /tmp/popup.log)" 2
+echo hangup > /tmp/press-call; sleep 1.5; check 'call: End call button ends it' "$(cat /tmp/mode) $(heard)" '0 phone'
+rm /tmp/press-call; echo reject > /tmp/press; echo 1 > /tmp/mode; sleep 2
 check 'call: Reject declines it' "$(cat /tmp/mode)" 0
 cp ~/.local/state/staywired/service.log /tmp/service1.log; : > /tmp/adb.log; pkill -9 -f lib/daemon.js; sleep 1
 check 'crash: phone guard pauses the phone' "$(cat /tmp/adb.log)" guard-pause

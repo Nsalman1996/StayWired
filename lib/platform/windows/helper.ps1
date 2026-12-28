@@ -42,6 +42,7 @@ try {
                 'notify' { [StayWired.Helper]::Notify($request.text); $reply.result = $true }
                 'state' { [StayWired.Helper]::ShowState($request.source, $request.text, $request.call); $reply.result = $true }
                 'showCall' { [StayWired.Helper]::ShowCall($request.text); $reply.result = $true }
+                'showInCall' { [StayWired.Helper]::ShowInCall($request.text); $reply.result = $true }
                 'hideCall' { [StayWired.Helper]::HideCall(); $reply.result = $true }
                 'openCall' { [StayWired.CallAudio]::Open(); $reply.result = $true }
                 'closeCall' { [StayWired.CallAudio]::Close(); $reply.result = $true }

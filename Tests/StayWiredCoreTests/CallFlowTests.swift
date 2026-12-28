@@ -7,8 +7,8 @@ final class CallFlowTests: XCTestCase {
         XCTAssertEqual(flow.select(.phone), [.connect])
         XCTAssertEqual(flow.ringing(true), [.showPrompt, .prepare])
         XCTAssertEqual(flow.ringing(true), [])
-        XCTAssertEqual(flow.audio(isHere: true), [.hidePrompt, .refreshMute, .pausePhoneMusic])
-        XCTAssertEqual(flow.audio(isHere: false), [])
+        XCTAssertEqual(flow.audio(isHere: true), [.showInCall, .refreshMute, .pausePhoneMusic])
+        XCTAssertEqual(flow.audio(isHere: false), [.hidePrompt])
         XCTAssertFalse(flow.isAudioHere)
     }
 

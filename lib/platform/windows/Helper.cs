@@ -287,6 +287,7 @@ namespace StayWired
         public static void Notify(string text) { tray.BeginInvoke(new Action(() => tray.Notify(text))); }
         public static void ShowState(string source, string text, string call) { tray.BeginInvoke(new Action(() => tray.ShowState(source, text, call))); }
         public static void ShowCall(string text) { tray.BeginInvoke(new Action(() => tray.ShowCall(text))); }
+        public static void ShowInCall(string text) { tray.BeginInvoke(new Action(() => tray.ShowInCall(text))); }
         public static void HideCall() { tray.BeginInvoke(new Action(() => tray.HideCall())); }
     }
 
@@ -427,6 +428,9 @@ namespace StayWired
     /// Floats above other windows without taking keyboard focus.
     class CallPrompt : Form
     {
+        static readonly Color Green = Color.FromArgb(40, 160, 70), Red = Color.FromArgb(210, 50, 50), Gray = Color.FromArgb(110, 118, 129);
+        readonly Label title = new Label { Font = new Font("Segoe UI", 12, FontStyle.Bold), Location = new Point(16, 14), Size = new Size(280, 26) };
+        readonly Button[] ringing, inCall;
         readonly Label detail = new Label { Location = new Point(16, 44), Size = new Size(280, 40) };
 
         public CallPrompt()
@@ -439,10 +443,12 @@ namespace StayWired
             StartPosition = FormStartPosition.Manual;
             ClientSize = new Size(312, 140);
             BackColor = Color.White;
-            Controls.Add(new Label { Text = "Incoming phone call", Font = new Font("Segoe UI", 12, FontStyle.Bold), Location = new Point(16, 14), Size = new Size(280, 26) });
+            Controls.Add(title);
             Controls.Add(detail);
-            Controls.Add(Choice("Allow", "allow", Color.FromArgb(40, 160, 70), 16));
-            Controls.Add(Choice("Reject", "reject", Color.FromArgb(210, 50, 50), 160));
+            ringing = new[] { Choice("Allow", "allow", Green, 16), Choice("Reject", "reject", Red, 160) };
+            inCall = new[] { Choice("End call", "hangup", Red, 16), Choice("Move to phone", "call-phone", Gray, 160) };
+            Controls.AddRange(ringing);
+            Controls.AddRange(inCall);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -454,9 +460,15 @@ namespace StayWired
             return button;
         }
 
-        public void ShowFor(string text)
+        public void ShowRinging(string text) { ShowWith("Incoming phone call", text, ringing); }
+        public void ShowInCall(string text) { ShowWith("On a call", text, inCall); }
+
+        void ShowWith(string heading, string text, Button[] shown)
         {
+            title.Text = heading;
             detail.Text = text;
+            foreach (var button in ringing.Concat(inCall)) button.Visible = shown.Contains(button);
+            if (Visible) return;
             var area = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
             Show();
@@ -544,7 +556,8 @@ namespace StayWired
             try { File.WriteAllText(ShortcutFile, choice.Label); } catch (IOException) { }
         }
 
-        public void ShowCall(string text) { prompt.ShowFor(text); }
+        public void ShowCall(string text) { prompt.ShowRinging(text); }
+        public void ShowInCall(string text) { prompt.ShowInCall(text); }
         public void HideCall() { prompt.Hide(); }
 
         protected override void WndProc(ref Message message)

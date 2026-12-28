@@ -1,5 +1,5 @@
 public enum CallAction: Equatable, Sendable {
-    case connect, disconnect, showPrompt, hidePrompt, pausePhoneMusic, refreshMute, moveHere, prepare, keepMusicPaused
+    case connect, disconnect, showPrompt, showInCall, hidePrompt, pausePhoneMusic, refreshMute, moveHere, prepare, keepMusicPaused
 }
 
 /// Decides what happens to phone calls. Phone means the phone's music and calls; Mac means Mac audio only.
@@ -76,7 +76,7 @@ public struct CallFlow {
         guard isHere != isAudioHere else { return [] }
         isAudioHere = isHere
         if isHere { wasHere = true }
-        return isHere ? [.hidePrompt, .refreshMute, .pausePhoneMusic] : []
+        return isHere ? [.showInCall, .refreshMute, .pausePhoneMusic] : [.hidePrompt]
     }
 
     public mutating func linkLost() -> [CallAction] {

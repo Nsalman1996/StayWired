@@ -43,6 +43,12 @@ import AVFoundation
             log.notice("calls: rejected here")
             hangUp()
         }
+        prompt.onEnd = { [unowned self] in
+            guard flow.isActive else { return }
+            log.notice("calls: ended here")
+            hangUp()
+        }
+        prompt.onMoveToPhone = { [unowned self] in moveToPhone() }
     }
 
     func select(_ source: Source) { run(flow.select(source)) }
@@ -223,6 +229,7 @@ import AVFoundation
                 if old?.isRunning == true { old?.terminate() }
                 state = .off
             case .showPrompt: prompt.show(liveMicrophone: HAL.microphoneUsers())
+            case .showInCall: prompt.showInCall()
             case .hidePrompt: prompt.hide()
             case .pausePhoneMusic: Task { await pausePhoneMusic() }
             case .refreshMute: refreshMute()
@@ -260,25 +267,59 @@ import AVFoundation
 @MainActor private final class CallPrompt: NSObject {
     var onAnswer: () -> Void = {}
     var onReject: () -> Void = {}
-    private let detail = NSTextField(wrappingLabelWithString: "")
+    var onEnd: () -> Void = {}
+    var onMoveToPhone: () -> Void = {}
     private lazy var panel = makePanel()
 
     func show(liveMicrophone: [String]) {
-        detail.stringValue = liveMicrophone.isEmpty
+        let detail = liveMicrophone.isEmpty
             ? "Allow answers it on this Mac and pauses the phone's music."
             : "Your microphone is also live in \(liveMicrophone.joined(separator: ", ")). They would hear your call."
-        let size = panel.contentView?.fittingSize ?? .zero
-        panel.setContentSize(size)
-        if let screen = NSScreen.main?.visibleFrame {
-            panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 16, y: screen.maxY - 16))
-        }
-        panel.orderFrontRegardless()
+        present("Incoming phone call", detail, [button("Allow", .systemGreen, #selector(allow)), button("Reject", .systemRed, #selector(reject))])
+    }
+
+    /// Stays up for the whole call. It can be dragged out of the way.
+    func showInCall() {
+        present("On a call", "Talking through this Mac.", [button("End call", .systemRed, #selector(end)), button("Move to phone", .systemGray, #selector(moveToPhone))])
     }
 
     func hide() { panel.orderOut(nil) }
 
     @objc private func allow() { hide(); onAnswer() }
     @objc private func reject() { hide(); onReject() }
+    @objc private func end() { hide(); onEnd() }
+    @objc private func moveToPhone() { hide(); onMoveToPhone() }
+
+    private func present(_ heading: String, _ text: String, _ buttons: [NSButton]) {
+        let title = NSTextField(labelWithString: heading)
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        let detail = NSTextField(wrappingLabelWithString: text)
+        detail.preferredMaxLayoutWidth = 248
+        let stack = NSStackView(views: [title, detail, NSStackView(views: buttons)])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        stack.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        panel.contentView = stack
+        panel.setContentSize(stack.fittingSize)
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 16, y: screen.maxY - 16))
+        }
+        panel.orderFrontRegardless()
+    }
+
+    /// Drawn by hand because standard buttons lose their colour in a panel that never takes focus.
+    private func button(_ title: String, _ color: NSColor, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.backgroundColor = color.cgColor
+        button.layer?.cornerRadius = 8
+        button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+        button.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        return button
+    }
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: true)
@@ -286,27 +327,6 @@ import AVFoundation
         panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let title = NSTextField(labelWithString: "Incoming phone call")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        detail.preferredMaxLayoutWidth = 260
-        let allow = NSButton(title: "Allow", target: self, action: #selector(allow))
-        let reject = NSButton(title: "Reject", target: self, action: #selector(reject))
-        // Drawn by hand because standard buttons lose their colour in a panel that never takes focus.
-        for (button, color) in [(allow, NSColor.systemGreen), (reject, .systemRed)] {
-            button.isBordered = false
-            button.wantsLayer = true
-            button.layer?.backgroundColor = color.cgColor
-            button.layer?.cornerRadius = 8
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
-            button.widthAnchor.constraint(equalToConstant: 120).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        }
-        let buttons = NSStackView(views: [allow, reject])
-        let stack = NSStackView(views: [title, detail, buttons])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        panel.contentView = stack
         return panel
     }
 }

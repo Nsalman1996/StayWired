@@ -4,7 +4,8 @@
 
 ## 0.7.2
 
-- Clearer description and search keywords on npm. No change to the app.
+- The call popup stays up during a call, with End call and Move to phone buttons.
+- Clearer description and search keywords on npm.
 
 ## 0.7.1
 

@@ -1,3 +1,6 @@
 #!/bin/bash
-# Stands in for a desktop notification: presses the button named in /tmp/press.
-case "$*" in *--action*) echo "$*" >> /tmp/popup.log; sleep 0.5; cat /tmp/press ;; esac
+# Stands in for a desktop notification: presses the button named in /tmp/press, or in /tmp/press-call during a call.
+case "$*" in
+  *--action=hangup*) echo "$*" >> /tmp/popup.log; until [ -e /tmp/press-call ]; do sleep 0.1; done; cat /tmp/press-call ;;
+  *--action*) echo "$*" >> /tmp/popup.log; sleep 0.5; cat /tmp/press ;;
+esac
