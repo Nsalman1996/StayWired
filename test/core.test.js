@@ -164,7 +164,7 @@ test('finds tools on Windows and Linux', () => {
 test('animation frames line up', () => {
   for (const frame of frames) {
     assert.equal(frame.length, frames[0].length)
-    for (const line of frame) assert.equal(line.length, 66)
+    for (const line of frame) assert.equal([...line].length, 80)
   }
   assert.match(toSVG(), /^<svg /)
 })

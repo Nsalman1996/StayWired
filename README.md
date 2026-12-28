@@ -4,18 +4,23 @@
 
 Plug your earphones into the computer and your phone into its USB-C port. Two keys switch between them, for music and for phone calls.
 
-![Animation: the phone sends audio over USB-C to the computer and its wired earphones. One shortcut switches which one you hear, and phone calls can be allowed or rejected.](docs/how-it-works.svg)
+![Animation: a switch inside the computer lets either the phone or the computer reach your wired earphones. One key flips it, and phone calls use the same cable.](docs/how-it-works.svg)
 
+<!-- drawing -->
 ```
-   .--------.              .----------------.
-   | PHONE  |    USB-C     |    COMPUTER    |
-   | |.:|:. |>-->-->-->-->-| phone:    ON   |
-   |playing |              | computer: off  |>-->-->-->-  .-.
-   |   o    |              | ......         |              d   b
-   '--------'              '----------------'             EARPHONE
-
-   [ SWITCH KEY ]  picks which one you hear
+  PHONE              USB-C cable   COMPUTER                          EARPHONES
+  ┌──────────────┐                ┌─────────────────────────────┐
+  │              │                │                             │      (|    |)
+  │ ▂▅▇▃▆▂▅      │──♪───♪───♪───♪───♪───♪───♪───♪o              │       │    │
+  │ music        │                │               \  SWITCH     │       └─┬──┘
+  │              │                │                o♪───♪───♪───♪───♪───♪─┘
+  │              │                │ ▂▅▇▃▆▂▅ MUTED               │
+  │              │                │ ─────────────o              │
+  │              │                │ browser, meetings           │
+  │              │                │                             │
+  └──────────────┘                └─────────────────────────────┘
 ```
+<!-- /drawing -->
 
 | Mode | What you hear | Phone calls |
 |---|---|---|

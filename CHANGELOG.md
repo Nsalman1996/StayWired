@@ -4,6 +4,7 @@ None of these versions has been published to npm yet.
 
 ## 0.7.1
 
+- A new animation shows how the switch, the cable and calls work.
 - During a call on the computer, the phone's own speaker and microphone are silenced. Before, a call answered on the phone could be heard on both.
 
 ## 0.7.0
