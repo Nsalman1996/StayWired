@@ -4,7 +4,7 @@
 
 Plug your earphones into the computer and your phone into its USB-C port. Two keys switch between them, for music and for phone calls.
 
-![Animation: a switch inside the computer lets either the phone or the computer reach your wired earphones. One key flips it, and phone calls use the same cable.](docs/how-it-works.svg)
+![Animation: a switch inside the computer lets either the phone or the computer reach your wired earphones. One key flips it, and phone calls use the same cable.](https://cdn.jsdelivr.net/npm/staywired/docs/how-it-works.svg)
 
 <!-- drawing -->
 ```
