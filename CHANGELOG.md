@@ -2,6 +2,10 @@
 
 0.7.1 is the first version on npm. Earlier versions were never published.
 
+## 0.8.0
+
+- Experimental: music and calls over Bluetooth instead of the cable, on a Mac with an Android phone. Choose it under Connection. The cable is still the default.
+
 ## 0.7.2
 
 - The call popup stays up during a call, with End call and Move to phone buttons.

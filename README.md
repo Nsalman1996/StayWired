@@ -93,11 +93,24 @@ Calls work in Phone mode. The menu shows **Calls: ready** when they are availabl
 - **A call you are already on** moves to the headset when you switch to Phone, and goes back to the phone when you switch away. While it is on the headset, the phone's own speaker and microphone are silent.
 - **During a call,** the popup stays up with **End call** and **Move to phone**.
 
-Allow microphone access if your system asks. Calls use the USB cable, not Bluetooth. Not every phone allows this; the menu says so if yours does not. WhatsApp and similar app calls have not been tested.
+Allow microphone access if your system asks. Calls use the USB cable, unless you choose the experimental Bluetooth connection. Not every phone allows this; the menu says so if yours does not. WhatsApp and similar app calls have not been tested.
 
 On Linux the popup is a desktop notification. If yours has no buttons, bind keys to `staywired answer` and `staywired reject`.
 
 iPhone calls are not handled here. Macs already support them: turn on **Calls on Other Devices** in the iPhone's Phone settings.
+
+## Bluetooth instead of the cable (experimental, Mac with Android)
+
+Your earphones stay wired; only the link between the phone and the Mac changes. The cable stays the default.
+
+1. Pair the phone with the Mac over Bluetooth, and plug in the cable once.
+2. Choose **Connection → Bluetooth** in the menu bar and allow Bluetooth access.
+3. When the menu says **Phone connected over Bluetooth**, unplug the cable.
+
+- **After the phone restarts,** plug in the cable once more. This starts a small helper on the phone, which keeps running until the next restart.
+- **Expect a delay** of about half a second to a second for music.
+- **Out of range,** the phone pauses its music after about 4 seconds.
+- **Security:** the link uses Bluetooth's own encryption, and only a Mac that has the key set up over the cable can connect. The sound is not encrypted a second time yet.
 
 ## Commands
 
@@ -130,10 +143,10 @@ If something doesn't work, see [Troubleshooting](docs/troubleshooting.md).
 
 ## Security
 
-- Phone audio, including calls, stays on the cable. Wireless `adb` devices are ignored.
+- Phone audio, including calls, stays on the cable unless you choose Bluetooth. Wireless `adb` devices are ignored.
 - Nothing is recorded. Logs hold call status and volume levels, never audio, names or numbers.
 - On a Mac, system audio access is needed only to mute other apps.
-- No app is installed on an Android phone. Two small helper files run from its temporary folder while connected.
+- No app is installed on an Android phone. Small helper files run from its temporary folder while connected. The Bluetooth one keeps running until the phone restarts.
 - USB debugging gives an approved computer broad control of your phone. Approve only computers you trust, and turn it off when you don't need it.
 
 ## Licence
