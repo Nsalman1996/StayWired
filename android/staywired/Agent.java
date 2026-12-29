@@ -40,7 +40,7 @@ public final class Agent {
     /** Fixed, because macOS answers lookups from an old list. The computer tries the same channels. */
     private static final int[] CHANNELS = {27, 28, 29};
     private static final int REMOTE_SUBMIX = 8, MUSIC_RATE = 48000, MUSIC_BLOCK = 960 * 4, VOICE_BLOCK = 640;
-    private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 40;
+    private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 15;
 
     private static AudioManager audio;
     private static TelecomManager telecom;
@@ -167,7 +167,11 @@ public final class Agent {
             while (open) {
                 sleep(500);
                 if (System.currentTimeMillis() - lastHeard > LOST_AFTER_MS) close("computer out of reach");
-                else if (trusted) send('P', new byte[0]);
+                else if (trusted) {
+                    int waiting;
+                    synchronized (urgent) { waiting = music.size(); }
+                    send('P', new byte[] {(byte) waiting});
+                }
             }
         }
 

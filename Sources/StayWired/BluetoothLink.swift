@@ -37,6 +37,8 @@ import IOBluetooth
     private var player: OpusPlayer?
     private var heartbeat: Timer?
     private var beats = 0
+    /// Most packets seen waiting on the phone since the last log line.
+    private var phoneQueue = 0
 
     private var lines: [String] = []
     private var onLine: ((String) -> Void)?
@@ -177,6 +179,7 @@ import IOBluetooth
             trusted()
         case "M" where isTrusted: player?.play(frame.payload)
         case "C" where isTrusted: onCaller?(MuLaw.decode(frame.payload))
+        case "P" where isTrusted: phoneQueue = max(phoneQueue, Int(frame.payload.first ?? 0))
         case "S" where isTrusted: status(String(decoding: frame.payload, as: UTF8.self))
         default: break
         }
@@ -220,7 +223,7 @@ import IOBluetooth
                 if Date().timeIntervalSince(self.lastHeard) > Self.lostAfter { return self.lost("phone out of reach") }
                 if self.isTrusted { self.send(Frame("P")) }
                 self.beats += 1
-                if self.beats % 10 == 0, let player = self.player, player.packets > 0 { log.notice("bluetooth: music \(player.takeStats(), privacy: .public)") }
+                if self.beats % 10 == 0, let player = self.player, player.packets > 0 { log.notice("bluetooth: music \(player.takeStats(), privacy: .public), phone queue \(self.phoneQueue * 20) ms"); self.phoneQueue = 0 }
             }
         }
     }

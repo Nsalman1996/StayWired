@@ -1,15 +1,21 @@
 import AVFoundation
+import StayWiredCore
 
 /// Decodes the phone's music and plays it, holding a little back to cover gaps in the link.
 @MainActor final class OpusPlayer {
     private static let framesPerPacket: AVAudioFrameCount = 960
-    private static let startAt = 14, dropAt = 45
+    /// In packets of 20 ms. The reserve covers the gaps seen on real Bluetooth links.
+    private static let startAt = 14, reserve = 9, dropAt = 45
 
     private let engine = AVAudioEngine(), player = AVAudioPlayerNode()
     private let output = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
     private let input: AVAudioFormat
     private let converter: AVAudioConverter
-    private var queued = 0
+    private var queuedFrames = 0
+    private var queued: Int { queuedFrames / Int(Self.framesPerPacket) }
+    private var trimmer = DelayTrimmer(target: reserve)
+    private var held: AVAudioPCMBuffer?
+    private var trimmed = 0
     private(set) var packets = 0, gaps = 0, dropped = 0, peak: Float = 0
     var volume: Float = 0 { didSet { player.volume = volume } }
 
@@ -37,7 +43,7 @@ import AVFoundation
     func stop() {
         player.stop()
         engine.stop()
-        queued = 0
+        reset()
     }
 
     func play(_ packet: Data) {
@@ -58,22 +64,52 @@ import AVFoundation
         }
         guard pcm.frameLength > 0, let samples = pcm.floatChannelData?[0] else { return }
         for i in stride(from: 0, to: Int(pcm.frameLength), by: 16) { peak = max(peak, abs(samples[i])) }
-        queued += 1
-        player.scheduleBuffer(pcm, completionCallbackType: .dataConsumed) { [weak self] _ in
-            DispatchQueue.main.async { self?.consumed() }
+        if let first = held {
+            held = nil
+            schedule(shortened(first, pcm))
+        } else if player.isPlaying, trimmer.shouldTrim(waiting: queued) {
+            held = pcm
+        } else {
+            schedule(pcm)
         }
         if !player.isPlaying, queued >= Self.startAt { player.play() }
     }
 
-    func takeStats() -> String {
-        defer { packets = 0; gaps = 0; dropped = 0; peak = 0 }
-        return "packets \(packets), gaps \(gaps), dropped \(dropped), waiting \(queued), loudest \(String(format: "%.3f", peak))"
+    private func schedule(_ pcm: AVAudioPCMBuffer) {
+        let frames = Int(pcm.frameLength)
+        queuedFrames += frames
+        player.scheduleBuffer(pcm, completionCallbackType: .dataConsumed) { [weak self] _ in
+            DispatchQueue.main.async { self?.consumed(frames) }
+        }
     }
 
-    private func consumed() {
-        guard queued > 0 else { return }
-        queued -= 1
-        if queued == 0, player.isPlaying {
+    private func shortened(_ first: AVAudioPCMBuffer, _ second: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        let joined = (0..<2).map { channel in
+            [first, second].flatMap { Array(UnsafeBufferPointer(start: $0.floatChannelData![channel], count: Int($0.frameLength))) }
+        }
+        let short = TimeSquash.shorten(joined)
+        guard let out = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(short[0].count)) else { return second }
+        out.frameLength = AVAudioFrameCount(short[0].count)
+        for channel in 0..<2 { short[channel].withUnsafeBufferPointer { out.floatChannelData![channel].update(from: $0.baseAddress!, count: $0.count) } }
+        trimmed += joined[0].count - short[0].count
+        return out
+    }
+
+    private func reset() {
+        queuedFrames = 0
+        held = nil
+        trimmer = DelayTrimmer(target: Self.reserve)
+    }
+
+    func takeStats() -> String {
+        defer { packets = 0; gaps = 0; dropped = 0; peak = 0; trimmed = 0 }
+        return "packets \(packets), gaps \(gaps), dropped \(dropped), waiting \(queuedFrames / 48) ms, trimmed \(trimmed / 48) ms, loudest \(String(format: "%.3f", peak))"
+    }
+
+    private func consumed(_ frames: Int) {
+        guard queuedFrames > 0 else { return }
+        queuedFrames = max(0, queuedFrames - frames)
+        if queuedFrames == 0, player.isPlaying {
             gaps += 1
             player.pause()
         }
@@ -81,7 +117,7 @@ import AVFoundation
 
     private func restart() {
         player.stop()
-        queued = 0
+        reset()
         try? start()
     }
 }
