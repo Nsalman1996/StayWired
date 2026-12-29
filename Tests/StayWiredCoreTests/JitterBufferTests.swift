@@ -50,6 +50,35 @@ final class JitterBufferTests: XCTestCase {
         XCTAssertEqual(buffer.write([[Float](repeating: 0.1, count: 1200)]), 200)
     }
 
+    /// Ten minutes of what a poor link was seen to do: half speed for 2.4 s every 40 s, then everything at once,
+    /// with two seconds of silence between songs.
+    func testSettlesOnALinkThatSlowsDownAndLosesNothing() {
+        let packet = 960
+        var trimmer = DelayTrimmer(reserve: 50, smallest: 40, largest: 125, step: 25, calm: 3000)
+        let buffer = JitterBuffer(channels: 1, capacity: 48000 * 6, fillTo: 50 * packet)
+        var due = 0, late = 0, gapTimes: [Int] = [], lost = 0, waits: [Int] = []
+        for step in 0..<(600 * 100) {
+            let ms = step * 10
+            if ms % 20 == 0 { due += 1 }
+            let isSlow = ms % 40000 < 2400
+            while due > 0, !(isSlow && ms % 40 != 0) {
+                due -= 1
+                late += 1
+                let silent = ms % 180_000 > 178_000
+                let trim = trimmer.shouldTrim(waiting: buffer.waiting / packet, isSilent: silent)
+                if trim, silent { continue }
+                lost += buffer.write([[Float](repeating: silent ? 0 : 0.5, count: trim ? packet - 700 : packet)])
+                if isSlow { break }
+            }
+            _ = read(buffer, 480)
+            if buffer.takeGaps() > 0 { gapTimes.append(ms / 1000); trimmer.gap(); buffer.setFill(trimmer.reserve * packet) }
+            waits.append(buffer.waiting)
+        }
+        XCTAssertEqual(lost, 0)
+        XCTAssertLessThanOrEqual(gapTimes.count, 2, "\(gapTimes)")
+        XCTAssertTrue(gapTimes.allSatisfy { $0 < 130 }, "\(gapTimes)")
+    }
+
     /// Five minutes with the stalls measured between a Pixel 10 and a Mac: 0.2 s every 2.5 s and 0.33 s every 10 s.
     func testNeverBreaksUpOnAMeasuredLink() {
         let packet = 960, tick = 480

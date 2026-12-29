@@ -39,5 +39,7 @@ final class TimeSquashTests: XCTestCase {
         XCTAssertLessThanOrEqual(trims(1000) { _ in 40 }, 20)
         XCTAssertGreaterThan(trims(1000) { _ in 40 }, 10)
         XCTAssertGreaterThan(trims(1000, silent: true) { _ in 40 }, 800)
+        // Silence between songs must not use up the reserve.
+        XCTAssertEqual(trims(1000, silent: true) { _ in 30 }, 0)
     }
 }

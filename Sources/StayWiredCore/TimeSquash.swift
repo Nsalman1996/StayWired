@@ -35,7 +35,8 @@ public struct DelayTrimmer {
     private var isBehind = false
 
     /// Sound is trimmed only if more than `margin` was still left at the worst moment of the last `window`,
-    /// which must be long enough to include the link's stalls. `spacing` keeps trims far enough apart to go unheard.
+    /// which must be long enough to include the link's stalls. `spacing` keeps trims far enough apart to go unheard,
+    /// and is halved when far behind. Silence is left out freely, but never at the cost of the reserve.
     public init(reserve: Int, smallest: Int, largest: Int, step: Int = 8, calm: Int = 1500,
                 margin: Int = 8, window: Int = 750, spacing: Int = 50) {
         self.reserve = min(max(reserve, smallest), largest)
@@ -70,7 +71,7 @@ public struct DelayTrimmer {
             lowest = .max
             seen = 0
         }
-        guard isBehind, isSilent || sinceTrim >= spacing else { return false }
+        guard isBehind, waiting > reserve, isSilent || sinceTrim >= (waiting > reserve * 2 ? spacing / 2 : spacing) else { return false }
         sinceTrim = 0
         return true
     }

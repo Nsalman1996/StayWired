@@ -5,8 +5,8 @@ import StayWiredCore
 @MainActor final class OpusPlayer {
     private static let packetFrames = 960
     /// In packets of 20 ms. Starts safe, so the first song is smooth, then shrinks slowly while the link is steady.
-    private static let firstReserve = 30, smallestReserve = 25, largestReserve = 50
-    private static let reserveKey = "bluetoothStartReserve"
+    private static let firstReserve = 60, smallestReserve = 40, largestReserve = 125
+    private static let reserveKey = "bluetoothReservePackets"
 
     private let engine = AVAudioEngine()
     private let output = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -30,8 +30,8 @@ import StayWiredCore
         self.converter = converter
         // What this phone needed last time, so there is nothing to learn again.
         let saved = UserDefaults.standard.integer(forKey: Self.reserveKey)
-        trimmer = DelayTrimmer(reserve: saved == 0 ? Self.firstReserve : saved, smallest: Self.smallestReserve, largest: Self.largestReserve)
-        let buffer = JitterBuffer(channels: 2, capacity: 48000 * 5 / 2, fillTo: trimmer.reserve * Self.packetFrames)
+        trimmer = DelayTrimmer(reserve: saved == 0 ? Self.firstReserve : saved, smallest: Self.smallestReserve, largest: Self.largestReserve, step: 25, calm: 3000)
+        let buffer = JitterBuffer(channels: 2, capacity: 48000 * 6, fillTo: trimmer.reserve * Self.packetFrames)
         self.buffer = buffer
         source = AVAudioSourceNode(format: output) { _, _, frames, list in
             let outputs = UnsafeMutableAudioBufferListPointer(list).compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
