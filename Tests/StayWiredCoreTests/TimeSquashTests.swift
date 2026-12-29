@@ -17,24 +17,27 @@ final class TimeSquashTests: XCTestCase {
     }
 
     func testReserveGrowsWithGapsAndShrinksWhenCalm() {
-        var trimmer = DelayTrimmer(target: 8, largest: 20, step: 8, calm: 10)
+        var trimmer = DelayTrimmer(reserve: 8, smallest: 8, largest: 20, step: 8, calm: 10)
         trimmer.gap()
-        XCTAssertEqual(trimmer.target, 16)
+        XCTAssertEqual(trimmer.reserve, 16)
         trimmer.gap()
-        XCTAssertEqual(trimmer.target, 20)
+        XCTAssertEqual(trimmer.reserve, 20)
         for _ in 0..<50 { _ = trimmer.shouldTrim(waiting: 30) }
-        XCTAssertEqual(trimmer.target, 15)
+        XCTAssertEqual(trimmer.reserve, 15)
         for _ in 0..<500 { _ = trimmer.shouldTrim(waiting: 30) }
-        XCTAssertEqual(trimmer.target, 8)
+        XCTAssertEqual(trimmer.reserve, 8)
     }
 
-    func testTrimsOnlyWhileTheReserveIsNeverUsed() {
-        var steady = DelayTrimmer(target: 8, window: 10, spacing: 2)
-        XCTAssertFalse((0..<100).contains { _ in steady.shouldTrim(waiting: 8) })
-        var jumpy = DelayTrimmer(target: 8, window: 10, spacing: 2)
-        XCTAssertFalse((0..<100).contains { jumpy.shouldTrim(waiting: $0 % 10 == 0 ? 2 : 30) })
-        var late = DelayTrimmer(target: 8, window: 10, spacing: 2)
-        XCTAssertEqual((0..<30).filter { _ in late.shouldTrim(waiting: 40) }.count, 11)
-        XCTAssertFalse(late.shouldTrim(waiting: 8))
+    func testTrimsOnlyWhatIsNeverUsed() {
+        func trims(_ count: Int, silent: Bool = false, waiting: (Int) -> Int) -> Int {
+            var trimmer = DelayTrimmer(reserve: 30, smallest: 25, largest: 50, margin: 8, window: 100, spacing: 50)
+            return (0..<count).filter { trimmer.shouldTrim(waiting: waiting($0), isSilent: silent) }.count
+        }
+        XCTAssertEqual(trims(1000) { _ in 8 }, 0)
+        XCTAssertEqual(trims(1000) { $0 % 100 == 50 ? 3 : 40 }, 0)
+        // At most one short cut a second during music, and freely in silence.
+        XCTAssertLessThanOrEqual(trims(1000) { _ in 40 }, 20)
+        XCTAssertGreaterThan(trims(1000) { _ in 40 }, 10)
+        XCTAssertGreaterThan(trims(1000, silent: true) { _ in 40 }, 800)
     }
 }

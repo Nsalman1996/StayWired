@@ -1,134 +1,112 @@
 import AVFoundation
 import StayWiredCore
 
-/// Decodes the phone's music and plays it, holding a little back to cover gaps in the link.
+/// Decodes the phone's music and plays it, holding a little back to cover stalls in the link.
 @MainActor final class OpusPlayer {
-    private static let framesPerPacket: AVAudioFrameCount = 960
-    /// In packets of 20 ms. The reserve grows on a link that stalls and shrinks again when it is steady.
-    private static let reserve = 9, largestReserve = 36, dropAt = 90
+    private static let packetFrames = 960
+    /// In packets of 20 ms. Starts safe, so the first song is smooth, then shrinks slowly while the link is steady.
+    private static let firstReserve = 30, smallestReserve = 25, largestReserve = 50
+    private static let reserveKey = "bluetoothStartReserve"
 
-    private let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+    private let engine = AVAudioEngine()
     private let output = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
     private let input: AVAudioFormat
     private let converter: AVAudioConverter
-    private var queuedFrames = 0
-    private var queued: Int { queuedFrames / Int(Self.framesPerPacket) }
-    private var trimmer = DelayTrimmer(target: reserve, largest: largestReserve)
-    private var held: AVAudioPCMBuffer?
-    private var trimmed = 0
-    private var dryAt: Date?, lastPacketAt = Date.distantPast, longestWait = 0.0
-    private(set) var packets = 0, gaps = 0, dropped = 0, peak: Float = 0
-    var volume: Float = 0 { didSet { player.volume = volume } }
+    private let buffer: JitterBuffer
+    private let source: AVAudioSourceNode
+    private var trimmer: DelayTrimmer
+    private var held: [[Float]]?
+    private(set) var packets = 0
+    private var gaps = 0, dropped = 0, trimmed = 0, peak: Float = 0
+    private var lastPacketAt = Date.distantPast, longestWait = 0.0
+    var volume: Float = 0 { didSet { engine.mainMixerNode.outputVolume = volume } }
 
     init?() {
         var description = AudioStreamBasicDescription(
             mSampleRate: 48000, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0,
-            mFramesPerPacket: Self.framesPerPacket, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0)
+            mFramesPerPacket: UInt32(Self.packetFrames), mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0)
         guard let input = AVAudioFormat(streamDescription: &description), let converter = AVAudioConverter(from: input, to: output) else { return nil }
         self.input = input
         self.converter = converter
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: output)
+        // What this phone needed last time, so there is nothing to learn again.
+        let saved = UserDefaults.standard.integer(forKey: Self.reserveKey)
+        trimmer = DelayTrimmer(reserve: saved == 0 ? Self.firstReserve : saved, smallest: Self.smallestReserve, largest: Self.largestReserve)
+        let buffer = JitterBuffer(channels: 2, capacity: 48000 * 5 / 2, fillTo: trimmer.reserve * Self.packetFrames)
+        self.buffer = buffer
+        source = AVAudioSourceNode(format: output) { _, _, frames, list in
+            let outputs = UnsafeMutableAudioBufferListPointer(list).compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
+            buffer.read(into: outputs, frames: Int(frames))
+            return noErr
+        }
+        engine.attach(source)
+        engine.connect(source, to: engine.mainMixerNode, format: output)
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             // The engine stops when the earphones are plugged in or out.
-            MainActor.assumeIsolated { self?.restart() }
+            MainActor.assumeIsolated {
+                log.notice("bluetooth: audio device changed")
+                try? self?.start()
+            }
         }
     }
 
     func start() throws {
         engine.prepare()
         try engine.start()
-        player.volume = volume
+        engine.mainMixerNode.outputVolume = volume
     }
 
     func stop() {
-        player.stop()
         engine.stop()
-        reset()
+        UserDefaults.standard.set(trimmer.reserve, forKey: Self.reserveKey)
     }
 
     func play(_ packet: Data) {
-        guard engine.isRunning else { return }
+        guard engine.isRunning, let sound = decode(packet) else { return }
         packets += 1
-        let now = Date()
-        longestWait = max(longestWait, now.timeIntervalSince(lastPacketAt) < 5 ? now.timeIntervalSince(lastPacketAt) : 0)
+        let now = Date(), wait = now.timeIntervalSince(lastPacketAt)
         lastPacketAt = now
-        if let dry = dryAt {
-            dryAt = nil
-            if now.timeIntervalSince(dry) < 1.5 {
-                gaps += 1
-                trimmer.gap()
-            }
+        if wait < 5 { longestWait = max(longestWait, wait) }
+        let new = buffer.takeGaps()
+        if new > 0 {
+            gaps += new
+            trimmer.gap()
+            buffer.setFill(trimmer.reserve * Self.packetFrames)
         }
-        guard queued < Self.dropAt else { dropped += 1; return }
+        let loudest = sound[0].reduce(0) { max($0, abs($1)) }, isSilent = loudest < 0.001
+        peak = max(peak, loudest)
+        if let first = held {
+            held = nil
+            let joined = zip(first, sound).map { $0 + $1 }, short = TimeSquash.shorten(joined)
+            trimmed += joined[0].count - short[0].count
+            dropped += buffer.write(short)
+        } else if trimmer.shouldTrim(waiting: buffer.waiting / Self.packetFrames, isSilent: isSilent) {
+            // Silence can simply be left out. Music is shortened by a few hundredths of a second.
+            if isSilent { trimmed += sound[0].count } else { held = sound }
+        } else {
+            dropped += buffer.write(sound)
+        }
+    }
+
+    func takeStats() -> String {
+        defer { packets = 0; gaps = 0; dropped = 0; peak = 0; trimmed = 0; longestWait = 0 }
+        UserDefaults.standard.set(trimmer.reserve, forKey: Self.reserveKey)
+        return "packets \(packets), gaps \(gaps), dropped \(dropped / 48) ms, waiting \(buffer.waiting / 48) ms, reserve \(trimmer.reserve * 20) ms, trimmed \(trimmed / 48) ms, longest stall \(Int(longestWait * 1000)) ms, loudest \(String(format: "%.3f", peak))"
+    }
+
+    private func decode(_ packet: Data) -> [[Float]]? {
         let compressed = AVAudioCompressedBuffer(format: input, packetCapacity: 1, maximumPacketSize: packet.count)
         packet.copyBytes(to: compressed.data.assumingMemoryBound(to: UInt8.self), count: packet.count)
         compressed.byteLength = UInt32(packet.count)
         compressed.packetCount = 1
         compressed.packetDescriptions?.pointee = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(packet.count))
-        guard let pcm = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: Self.framesPerPacket) else { return }
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(Self.packetFrames)) else { return nil }
         var given = false
         converter.convert(to: pcm, error: nil) { _, status in
             status.pointee = given ? .noDataNow : .haveData
             defer { given = true }
             return given ? nil : compressed
         }
-        guard pcm.frameLength > 0, let samples = pcm.floatChannelData?[0] else { return }
-        for i in stride(from: 0, to: Int(pcm.frameLength), by: 16) { peak = max(peak, abs(samples[i])) }
-        if let first = held {
-            held = nil
-            schedule(shortened(first, pcm))
-        } else if player.isPlaying, trimmer.shouldTrim(waiting: queued) {
-            held = pcm
-        } else {
-            schedule(pcm)
-        }
-        if !player.isPlaying, queued >= trimmer.target + 5 { player.play() }
-    }
-
-    private func schedule(_ pcm: AVAudioPCMBuffer) {
-        let frames = Int(pcm.frameLength)
-        queuedFrames += frames
-        player.scheduleBuffer(pcm, completionCallbackType: .dataConsumed) { [weak self] _ in
-            DispatchQueue.main.async { self?.consumed(frames) }
-        }
-    }
-
-    private func shortened(_ first: AVAudioPCMBuffer, _ second: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-        let joined = (0..<2).map { channel in
-            [first, second].flatMap { Array(UnsafeBufferPointer(start: $0.floatChannelData![channel], count: Int($0.frameLength))) }
-        }
-        let short = TimeSquash.shorten(joined)
-        guard let out = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(short[0].count)) else { return second }
-        out.frameLength = AVAudioFrameCount(short[0].count)
-        for channel in 0..<2 { short[channel].withUnsafeBufferPointer { out.floatChannelData![channel].update(from: $0.baseAddress!, count: $0.count) } }
-        trimmed += joined[0].count - short[0].count
-        return out
-    }
-
-    private func reset() {
-        queuedFrames = 0
-        held = nil
-    }
-
-    func takeStats() -> String {
-        defer { packets = 0; gaps = 0; dropped = 0; peak = 0; trimmed = 0; longestWait = 0 }
-        return "packets \(packets), gaps \(gaps), dropped \(dropped), waiting \(queuedFrames / 48) ms, reserve \(trimmer.target * 20) ms, trimmed \(trimmed / 48) ms, longest stall \(Int(longestWait * 1000)) ms, loudest \(String(format: "%.3f", peak))"
-    }
-
-    private func consumed(_ frames: Int) {
-        guard queuedFrames > 0 else { return }
-        queuedFrames = max(0, queuedFrames - frames)
-        if queuedFrames == 0, player.isPlaying {
-            // Music that simply stopped is not a gap, so it counts only if more arrives soon.
-            dryAt = Date()
-            player.pause()
-        }
-    }
-
-    private func restart() {
-        player.stop()
-        reset()
-        try? start()
+        guard pcm.frameLength > 0, let samples = pcm.floatChannelData else { return nil }
+        return (0..<2).map { Array(UnsafeBufferPointer(start: samples[$0], count: Int(pcm.frameLength))) }
     }
 }
