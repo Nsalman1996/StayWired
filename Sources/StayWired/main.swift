@@ -52,6 +52,7 @@ enum Connection: String, CaseIterable {
         calls.onChange = { [unowned self] in render() }
         bluetooth.cableSerial = { [phone] in phone.serial }
         bluetooth.shouldPauseOnConnect = { [unowned self] in switcher.current == .mac }
+        bluetooth.isBusy = { [unowned self] in calls.isInCall || calls.isCallOnPhone }
         bluetooth.onChange = { [unowned self] in render() }
         bluetooth.onAudioStarted = { [unowned self] in do { try gate.refresh() } catch { report(error) } }
         calls.pausePhoneMusic = { [unowned self] in await pauseMusic(on: .phone) }
@@ -233,7 +234,7 @@ enum Connection: String, CaseIterable {
             case .needsPermission: "Allow Bluetooth in System Settings"
             case .notPaired: "Pair the phone in System Settings → Bluetooth"
             case .needsCable: "Plug in the cable once to set up Bluetooth"
-            case .streaming: "Phone connected over Bluetooth"
+            case .streaming: bluetooth.isHelperOld ? "Connected. Plug in the cable once to update the phone" : "Phone connected over Bluetooth"
             }
         }
         return switch phone.state {

@@ -35,6 +35,10 @@ import IOBluetooth
     private var openChannel: BluetoothRFCOMMChannelID = 0
     private var attempt = 0, retryAt = Date.distantPast, setUpAt = Date.distantPast
     private var isSettingUp = false
+    /// Works, but misses fixes until the cable is plugged in once.
+    private(set) var isHelperOld = false
+    /// True while replacing the helper would cut something off.
+    var isBusy: () -> Bool = { false }
     private var unsent = 0
     private var player: OpusPlayer?
     private var heartbeat: Timer?
@@ -88,6 +92,12 @@ import IOBluetooth
 
     /// Connects, reconnects, and restarts the phone's helper when the cable is in.
     func poll() {
+        if isHelperOld, isTrusted, cableSerial() != nil, !isBusy() {
+            isHelperOld = false
+            setUpAt = .distantPast
+            lost("replacing the old helper")
+            setUpPhone()
+        }
         guard state != .off, channel == nil, !isSettingUp, Date() >= retryAt else { return }
         // IOBluetooth blocks the main thread while its permission prompt is open, so ask through CoreBluetooth first.
         guard CBManager.authorization == .allowedAlways else {
@@ -191,12 +201,19 @@ import IOBluetooth
         case "A" where !isTrusted:
             guard key.verify(frame.payload, role: "phone", phoneNonce: phoneNonce, computerNonce: computerNonce) else { return lost("the phone does not know the key") }
             trusted()
+        case "G" where isTrusted && frame.payload.count > 2: player?.play(frame.payload.dropFirst(2), capturedAt: Self.gain(frame.payload))
+        case "L" where isTrusted && frame.payload.count == 2: player?.setPhoneVolume(Self.gain(frame.payload))
+        // Sent by helpers from before volume was carried separately.
         case "M" where isTrusted: player?.play(frame.payload)
         case "C" where isTrusted: onCaller?(MuLaw.decode(frame.payload))
         case "P" where isTrusted: phoneQueue = max(phoneQueue, Int(frame.payload.first ?? 0))
         case "S" where isTrusted: status(String(decoding: frame.payload, as: UTF8.self))
         default: break
         }
+    }
+
+    private static func gain(_ payload: Data) -> Float {
+        Float(Int(payload[payload.startIndex]) << 8 | Int(payload[payload.startIndex + 1])) / 65535
     }
 
     private func trusted() {
@@ -216,7 +233,8 @@ import IOBluetooth
     private func status(_ line: String) {
         if line.hasPrefix("version ") {
             // An update to this app needs the matching helper, which can only be replaced over the cable.
-            if line != "version \(version)", cableSerial() != nil { setUpAt = .distantPast; lost("old helper"); setUpPhone() }
+            isHelperOld = line != "version \(version)"
+            if isHelperOld { log.notice("bluetooth: the phone helper is \(line, privacy: .public), this app is \(self.version, privacy: .public)"); onChange() }
         } else if line == "call-audio ended" {
             let ended = onAudioEnded
             onCaller = nil

@@ -13,6 +13,7 @@ public final class JitterBuffer: @unchecked Sendable {
     private var fillTo: Int
     private var recentPeak: Float = 0
     private var gapCount = 0
+    private var gain: Float = 1, wantedGain: Float = 1
 
     /// Sizes are in frames.
     public init(channels: Int, capacity: Int, fillTo: Int) {
@@ -25,6 +26,9 @@ public final class JitterBuffer: @unchecked Sendable {
 
     /// How much to collect before sound starts, and again after it ran dry.
     public func setFill(_ frames: Int) { lock.withLock { fillTo = min(frames, capacity) } }
+
+    /// Applies at once to everything still waiting, eased over a few milliseconds.
+    public func setGain(_ value: Float) { lock.withLock { wantedGain = value } }
 
     /// Times it ran dry in the middle of sound since the last call. Music that simply stopped does not count.
     public func takeGaps() -> Int {
@@ -57,16 +61,19 @@ public final class JitterBuffer: @unchecked Sendable {
         let runsDry = !isFilling && count <= frames
         let fadeOut = min(ready, Self.fade)
         var peak: Float = 0
+        let step = (wantedGain - gain) / Float(max(1, min(ready, 480)))
         for (channel, output) in outputs.enumerated() {
             for i in 0..<ready {
                 var sample = storage[channel][(start + i) % capacity]
                 if i < fadeInLeft { sample *= Float(Self.fade - fadeInLeft + i) / Float(Self.fade) }
                 if runsDry, i >= ready - fadeOut { sample *= Float(ready - i) / Float(fadeOut) }
+                sample *= i < 480 ? gain + step * Float(i + 1) : wantedGain
                 peak = max(peak, abs(sample))
                 output[i] = sample
             }
             for i in ready..<max(ready, frames) { output[i] = 0 }
         }
+        if ready > 0 { gain = wantedGain }
         fadeInLeft = max(0, fadeInLeft - ready)
         start = (start + ready) % capacity
         count -= ready

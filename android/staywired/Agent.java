@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
 import android.content.Context;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -33,7 +34,8 @@ import javax.crypto.spec.SecretKeySpec;
  * the cable is removed. A computer must be paired and must also know the key set up over the cable.
  *
  * Frames are a type byte, a 16-bit length and a payload.
- * To the computer: N nonce, A proof, S call status, M Opus music, C caller's voice, P still here.
+ * To the computer: N nonce, A proof, S call status, L volume now, G Opus music with the volume it was captured at,
+ * C caller's voice, P still here. Volumes are sent apart from the music so that a change is heard at once.
  * To the phone: A nonce and proof, X command, V your voice, P still here.
  */
 public final class Agent {
@@ -195,7 +197,7 @@ public final class Agent {
 
         void send(char type, byte[] payload) {
             synchronized (urgent) {
-                if (type == 'M') {
+                if (type == 'G') {
                     // Dropping late music keeps it from drifting further and further behind.
                     if (music.size() >= MAX_QUEUED_MUSIC) music.removeFirst();
                     music.add(frame(type, payload));
@@ -273,7 +275,7 @@ public final class Agent {
             try {
                 encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
                 MediaFormat opus = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, MUSIC_RATE, 2);
-                opus.setInteger(MediaFormat.KEY_BIT_RATE, 128000);
+                opus.setInteger(MediaFormat.KEY_BIT_RATE, 96000);
                 opus.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MUSIC_BLOCK);
                 encoder.configure(opus, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 encoder.start();
@@ -281,6 +283,8 @@ public final class Agent {
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                 byte[] block = new byte[MUSIC_BLOCK];
                 long frames = 0;
+                Volume volume = new Volume();
+                send('L', volume.bytes());
                 int quiet = 0;
                 while (open) {
                     int filled = 0;
@@ -289,6 +293,7 @@ public final class Agent {
                         if (count <= 0) throw new IOException("music capture stopped: " + count);
                         filled += count;
                     }
+                    if (volume.changed()) send('L', volume.bytes());
                     quiet = isSilent(block) ? quiet + 1 : 0;
                     // Nothing is sent while nothing plays, which leaves the link to calls and saves power.
                     if (quiet > 50 || call != null) continue;
@@ -303,11 +308,12 @@ public final class Agent {
                     int output;
                     while ((output = encoder.dequeueOutputBuffer(info, 0)) >= 0) {
                         if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
-                            byte[] packet = new byte[info.size];
+                            byte[] packet = new byte[2 + info.size];
+                            System.arraycopy(volume.bytes(), 0, packet, 0, 2);
                             ByteBuffer buffer = encoder.getOutputBuffer(output);
                             buffer.position(info.offset);
-                            buffer.get(packet);
-                            send('M', packet);
+                            buffer.get(packet, 2, info.size);
+                            send('G', packet);
                         }
                         encoder.releaseOutputBuffer(output, false);
                     }
@@ -400,6 +406,36 @@ public final class Agent {
                 session.call = null;
                 session.send('S', text("call-audio ended"));
             }
+        }
+    }
+
+    /** The phone's music volume as the gain Android applies to the sound before it is captured. */
+    private static final class Volume {
+        private int index = -1;
+        private byte[] gain = new byte[2];
+
+        boolean changed() {
+            int now = audio.isStreamMute(AudioManager.STREAM_MUSIC) ? 0 : audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (now == index) return false;
+            index = now;
+            int value = (int) Math.round(gain(now) * 65535);
+            gain = new byte[] {(byte) (value >> 8), (byte) value};
+            return true;
+        }
+
+        byte[] bytes() {
+            if (index < 0) changed();
+            return gain;
+        }
+
+        private static double gain(int index) {
+            if (index == 0) return 0;
+            for (int device : new int[] {AudioDeviceInfo.TYPE_REMOTE_SUBMIX, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER}) {
+                try {
+                    return Math.min(1, Math.pow(10, audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, device) / 20));
+                } catch (IllegalArgumentException unknownDevice) { }
+            }
+            return 1;
         }
     }
 

@@ -60,8 +60,16 @@ import StayWiredCore
         UserDefaults.standard.set(trimmer.reserve, forKey: Self.reserveKey)
     }
 
-    func play(_ packet: Data) {
-        guard engine.isRunning, let sound = decode(packet) else { return }
+    /// The phone's volume right now.
+    func setPhoneVolume(_ gain: Float) { buffer.setGain(gain) }
+
+    /// `capturedAt` is the volume already in the sound. It is taken out here and the current one is applied when played.
+    func play(_ packet: Data, capturedAt: Float = 1) {
+        guard engine.isRunning, var sound = decode(packet) else { return }
+        if capturedAt < 1 {
+            let undo = capturedAt > 0 ? 1 / capturedAt : 0
+            sound = sound.map { $0.map { min(1, max(-1, $0 * undo)) } }
+        }
         packets += 1
         let now = Date(), wait = now.timeIntervalSince(lastPacketAt)
         lastPacketAt = now
