@@ -23,20 +23,21 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.interfaces.ECPublicKey;
 import java.util.ArrayDeque;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import java.util.Arrays;
 
 /**
  * Serves the phone's music and calls over a private Bluetooth link. Started once over the cable, it keeps running after
  * the cable is removed. A computer must be paired and must also know the key set up over the cable.
  *
- * Frames are a type byte, a 16-bit length and a payload.
- * To the computer: N nonce, A proof, S call status, L volume now, G Opus music with the volume it was captured at,
+ * Frames are a type byte, a 16-bit length and a payload. The connection opens with K (public key) and A (proof), and
+ * everything after that travels encrypted inside E frames.
+ * To the computer: S call status, L volume now, G Opus music with the volume it was captured at,
  * C caller's voice, P still here. Volumes are sent apart from the music so that a change is heard at once.
- * To the phone: A nonce and proof, X command, V your voice, P still here.
+ * To the phone: X command, V your voice, P still here.
  */
 public final class Agent {
     /** A short fixed list, because macOS answers lookups from an old one. Other apps may already hold some of them. */
@@ -122,6 +123,7 @@ public final class Agent {
         private volatile boolean open = true, trusted;
         private volatile long lastHeard = System.currentTimeMillis();
         private volatile Call call;
+        private LinkCrypto crypto;
 
         Session(BluetoothSocket socket) throws IOException {
             this.socket = socket;
@@ -152,17 +154,17 @@ public final class Agent {
             }).start();
         }
 
-        /** Each side proves it knows the key without sending it. */
+        /** Agrees on fresh encryption keys. Each side proves it knows the shared key without sending it. */
         private boolean prove() throws Exception {
-            byte[] mine = new byte[16];
-            new SecureRandom().nextBytes(mine);
-            out.write(frame('N', mine));
-            if (in.readUnsignedByte() != 'A' || in.readUnsignedShort() != 48) return false;
-            byte[] theirs = new byte[16], proof = new byte[32];
+            KeyPair mine = LinkCrypto.newKeyPair();
+            out.write(frame('K', LinkCrypto.encode((ECPublicKey) mine.getPublic())));
+            if (in.readUnsignedByte() != 'A' || in.readUnsignedShort() != LinkCrypto.PUBLIC_KEY_BYTES + 32) return false;
+            byte[] theirs = new byte[LinkCrypto.PUBLIC_KEY_BYTES], proof = new byte[32];
             in.readFully(theirs);
             in.readFully(proof);
-            if (!MessageDigest.isEqual(proof, sign("computer", mine, theirs))) return false;
-            out.write(frame('A', sign("phone", mine, theirs)));
+            crypto = new LinkCrypto(key, mine, theirs);
+            if (!crypto.isProof(proof, "computer")) return false;
+            out.write(frame('A', crypto.proof("phone")));
             return true;
         }
 
@@ -200,9 +202,9 @@ public final class Agent {
                 if (type == 'G') {
                     // Dropping late music keeps it from drifting further and further behind.
                     if (music.size() >= MAX_QUEUED_MUSIC) music.removeFirst();
-                    music.add(frame(type, payload));
+                    music.add(message(type, payload));
                 } else if (urgent.size() < 100) {
-                    urgent.add(frame(type, payload));
+                    urgent.add(message(type, payload));
                 }
                 urgent.notifyAll();
             }
@@ -217,18 +219,21 @@ public final class Agent {
                         if (!open) return;
                         next = urgent.isEmpty() ? music.removeFirst() : urgent.removeFirst();
                     }
-                    out.write(next);
+                    out.write(frame('E', crypto.seal(next)));
                 }
-            } catch (IOException | InterruptedException error) {
+            } catch (IOException | InterruptedException | GeneralSecurityException error) {
                 close("link lost");
             }
         }
 
-        private void read() throws IOException {
+        private void read() throws IOException, GeneralSecurityException {
             while (open) {
-                int type = in.readUnsignedByte();
-                byte[] payload = new byte[in.readUnsignedShort()];
-                in.readFully(payload);
+                if (in.readUnsignedByte() != 'E') throw new IOException("unprotected message");
+                byte[] sealed = new byte[in.readUnsignedShort()];
+                in.readFully(sealed);
+                // Fails, and ends the session, if anything about the message was changed.
+                byte[] message = crypto.open(sealed), payload = Arrays.copyOfRange(message, 1, message.length);
+                int type = message[0];
                 lastHeard = System.currentTimeMillis();
                 if (type == 'V') {
                     Call current = call;
@@ -444,16 +449,12 @@ public final class Agent {
         return true;
     }
 
-    private static byte[] frame(char type, byte[] payload) {
-        return ByteBuffer.allocate(3 + payload.length).put((byte) type).putShort((short) payload.length).put(payload).array();
+    private static byte[] message(char type, byte[] payload) {
+        return ByteBuffer.allocate(1 + payload.length).put((byte) type).put(payload).array();
     }
 
-    private static byte[] sign(String role, byte[] phoneNonce, byte[] computerNonce) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(key, "HmacSHA256"));
-        mac.update(text(role));
-        mac.update(phoneNonce);
-        return mac.doFinal(computerNonce);
+    private static byte[] frame(char type, byte[] payload) {
+        return ByteBuffer.allocate(3 + payload.length).put((byte) type).putShort((short) payload.length).put(payload).array();
     }
 
     private static byte[] hex(String text) {

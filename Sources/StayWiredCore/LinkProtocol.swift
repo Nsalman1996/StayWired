@@ -34,7 +34,7 @@ public struct FrameParser {
     }
 }
 
-/// Lets each side prove it knows the shared key without sending it.
+/// The secret set up over the cable. It proves who is connecting and is never sent over Bluetooth.
 public struct LinkKey: Sendable {
     public let bytes: Data
     public init?(_ bytes: Data) {
@@ -44,13 +44,54 @@ public struct LinkKey: Sendable {
     public init() { bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 
     public var hex: String { bytes.map { String(format: "%02x", $0) }.joined() }
+}
 
-    public func proof(role: String, phoneNonce: Data, computerNonce: Data) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: Data(role.utf8) + phoneNonce + computerNonce, using: SymmetricKey(data: bytes)))
+/// One connection's protection, on top of Bluetooth's own. Both sides make a new P-256 key pair, prove with the shared
+/// key that the public halves are theirs, and derive one AES-256-GCM key for each direction. Messages are numbered, so
+/// one that is changed, repeated, dropped or reordered is refused.
+public struct LinkCrypto {
+    public static let publicKeyBytes = 65
+
+    public let publicKey: Data
+    private let shared: SymmetricKey, phone: Data
+    private let sealKey: SymmetricKey, openKey: SymmetricKey
+    private var sealed: UInt64 = 0, opened: UInt64 = 0
+
+    /// The computer's side, once the phone's public key has arrived.
+    public init(key: LinkKey, phone: Data, mine: P256.KeyAgreement.PrivateKey = .init()) throws {
+        self.phone = phone
+        shared = SymmetricKey(data: key.bytes)
+        publicKey = mine.publicKey.x963Representation
+        let secret = try mine.sharedSecretFromKeyAgreement(with: .init(x963Representation: phone)).withUnsafeBytes { Data($0) }
+        let context = phone + publicKey + secret
+        sealKey = SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: Data("seal computer".utf8) + context, using: shared))
+        openKey = SymmetricKey(data: HMAC<SHA256>.authenticationCode(for: Data("seal phone".utf8) + context, using: shared))
     }
 
-    public func verify(_ proof: Data, role: String, phoneNonce: Data, computerNonce: Data) -> Bool {
-        HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Data(role.utf8) + phoneNonce + computerNonce, using: SymmetricKey(data: bytes))
+    public func proof(role: String) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("proof \(role)".utf8) + phone + publicKey, using: shared))
+    }
+
+    public func isProof(_ proof: Data, role: String) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Data("proof \(role)".utf8) + phone + publicKey, using: shared)
+    }
+
+    public mutating func seal(_ message: Data) throws -> Data {
+        defer { sealed += 1 }
+        let box = try AES.GCM.seal(message, using: sealKey, nonce: Self.nonce(sealed))
+        return box.ciphertext + box.tag
+    }
+
+    public mutating func open(_ message: Data) throws -> Data {
+        guard message.count >= 16 else { throw CryptoKitError.incorrectParameterSize }
+        let box = try AES.GCM.SealedBox(nonce: Self.nonce(opened), ciphertext: message.dropLast(16), tag: message.suffix(16))
+        let plain = try AES.GCM.open(box, using: openKey)
+        opened += 1
+        return plain
+    }
+
+    private static func nonce(_ number: UInt64) throws -> AES.GCM.Nonce {
+        try AES.GCM.Nonce(data: Data(count: 4) + withUnsafeBytes(of: number.bigEndian) { Data($0) })
     }
 }
 

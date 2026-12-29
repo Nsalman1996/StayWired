@@ -110,7 +110,8 @@ Your earphones stay wired; only the link between the phone and the Mac changes. 
 - **After the phone restarts,** plug in the cable once more. This starts a small helper on the phone, which keeps running until the next restart.
 - **Expect a delay** of about half a second to a second for music.
 - **Out of range,** the phone pauses its music after about 4 seconds.
-- **Security:** the link uses Bluetooth's own encryption, and only a Mac that has the key set up over the cable can connect. The sound is not encrypted a second time yet.
+- **Security:** only a Mac that has the key set up over the cable can connect. Sound and commands are encrypted with new keys for every connection, on top of Bluetooth's own encryption. This has not had an independent security review.
+- **To stop the phone helper,** restart the phone.
 
 ## Commands
 

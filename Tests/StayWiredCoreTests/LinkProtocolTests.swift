@@ -11,14 +11,51 @@ final class LinkProtocolTests: XCTestCase {
         XCTAssertEqual(parser.append(stream), frames)
     }
 
-    func testOnlyTheSameKeyAndRoleAreAccepted() {
-        let key = LinkKey(), a = Data(repeating: 1, count: 16), b = Data(repeating: 2, count: 16)
-        let proof = key.proof(role: "computer", phoneNonce: a, computerNonce: b)
-        XCTAssertTrue(key.verify(proof, role: "computer", phoneNonce: a, computerNonce: b))
-        XCTAssertFalse(key.verify(proof, role: "phone", phoneNonce: a, computerNonce: b))
-        XCTAssertFalse(key.verify(proof, role: "computer", phoneNonce: b, computerNonce: b))
-        XCTAssertFalse(LinkKey().verify(proof, role: "computer", phoneNonce: a, computerNonce: b))
+    private func bytes(_ hex: String) -> Data {
+        Data(stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! })
+    }
+
+    /// Values made by the phone's Java code, so both sides are known to agree. The key is a test key.
+    private func sample(key: LinkKey = LinkKey(Data(0..<32))!) throws -> LinkCrypto {
+        try LinkCrypto(key: key, phone: bytes("04113f26cef262a5c5502f396ae5df580d79c15acb5db78752ca32299c40dbc2a9c739a18a5fba7f87a1c438a9d4f52f9550c8e9a89ef44a44535e06ca2daa3b9c"),
+                       mine: .init(rawRepresentation: bytes("12787c2c2dc685bcf14ad8793a7120b5a7c47a19e8e2739e873382d34b42ac69")))
+    }
+    private let fromPhone = ["855f7aa2180a77abe4f5c86a67b04117ad44dd7b76", "7b797d38204e8a13e3af54cb4eadb5e42060d38153"]
+
+    func testAgreesWithThePhone() throws {
+        var link = try sample()
+        XCTAssertEqual(link.proof(role: "computer"), bytes("63692acac6fd99dd7ae7115138440b21224d2bcb5c055a63d59924fca4a1a37c"))
+        XCTAssertTrue(link.isProof(bytes("41b6c269bae38322f8fb190362fda6e7bd27b85c0bfdd7a2cd8ef279a70df172"), role: "phone"))
+        XCTAssertEqual(try link.open(bytes(fromPhone[0])), Data("hello".utf8))
+        XCTAssertEqual(try link.open(bytes(fromPhone[1])), Data("again".utf8))
+    }
+
+    func testRefusesAWrongKeyAndAProofFromTheWrongSide() throws {
+        let link = try sample(), stranger = try sample(key: LinkKey())
+        XCTAssertFalse(stranger.isProof(bytes("41b6c269bae38322f8fb190362fda6e7bd27b85c0bfdd7a2cd8ef279a70df172"), role: "phone"))
+        XCTAssertFalse(link.isProof(link.proof(role: "computer"), role: "phone"))
+        var eavesdropper = stranger
+        XCTAssertThrowsError(try eavesdropper.open(bytes(fromPhone[0])))
+        XCTAssertThrowsError(try LinkCrypto(key: LinkKey(), phone: Data(count: 65)))
         XCTAssertNil(LinkKey(Data([1, 2, 3])))
+    }
+
+    func testRefusesChangedRepeatedAndSkippedMessages() throws {
+        var changed = try sample()
+        var message = bytes(fromPhone[0])
+        message[2] ^= 1
+        XCTAssertThrowsError(try changed.open(message))
+        var repeated = try sample()
+        _ = try repeated.open(bytes(fromPhone[0]))
+        XCTAssertThrowsError(try repeated.open(bytes(fromPhone[0])))
+        var skipped = try sample()
+        XCTAssertThrowsError(try skipped.open(bytes(fromPhone[1])))
+    }
+
+    func testEveryConnectionUsesNewKeys() throws {
+        let phone = bytes("04113f26cef262a5c5502f396ae5df580d79c15acb5db78752ca32299c40dbc2a9c739a18a5fba7f87a1c438a9d4f52f9550c8e9a89ef44a44535e06ca2daa3b9c"), key = LinkKey()
+        var first = try LinkCrypto(key: key, phone: phone), second = try LinkCrypto(key: key, phone: phone)
+        XCTAssertNotEqual(try first.seal(Data("hello".utf8)), try second.seal(Data("hello".utf8)))
     }
 
     func testSpeechSurvivesCompression() {

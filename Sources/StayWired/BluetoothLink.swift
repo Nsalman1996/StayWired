@@ -22,6 +22,8 @@ import IOBluetooth
     private static let remoteJar = "/data/local/tmp/staywired-agent.jar"
     private static let lastPhoneKey = "bluetoothPhone"
     private static let lostAfter: TimeInterval = 4
+    /// 40 ms of speech, small enough for one Bluetooth packet. macOS refuses larger writes.
+    private static let voiceChunk = 640
 
     private let key: LinkKey
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
@@ -29,7 +31,7 @@ import IOBluetooth
     private var channel: IOBluetoothRFCOMMChannel?
     private var device: IOBluetoothDevice?
     private var parser = FrameParser()
-    private var phoneNonce = Data(), computerNonce = Data()
+    private var crypto: LinkCrypto?
     private var isTrusted = false
     private var lastHeard = Date.distantPast
     private var openChannel: BluetoothRFCOMMChannelID = 0
@@ -117,6 +119,7 @@ import IOBluetooth
         retryAt = Date().addingTimeInterval(12)
         device = phone
         parser = FrameParser()
+        crypto = nil
         isTrusted = false
         lastHeard = Date()
         // The channel learned during setup goes first. It changes only if the phone's Bluetooth is turned off and on.
@@ -194,20 +197,29 @@ import IOBluetooth
 
     private func received(_ frame: Frame) {
         switch frame.type {
-        case "N" where !isTrusted && frame.payload.count == 16:
-            phoneNonce = frame.payload
-            computerNonce = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
-            send(Frame("A", computerNonce + key.proof(role: "computer", phoneNonce: phoneNonce, computerNonce: computerNonce)))
-        case "A" where !isTrusted:
-            guard key.verify(frame.payload, role: "phone", phoneNonce: phoneNonce, computerNonce: computerNonce) else { return lost("the phone does not know the key") }
+        case "K" where !isTrusted && crypto == nil:
+            guard frame.payload.count == LinkCrypto.publicKeyBytes, let new = try? LinkCrypto(key: key, phone: frame.payload) else { return lost("bad key from the phone") }
+            crypto = new
+            write(Frame("A", new.publicKey + new.proof(role: "computer")).encoded)
+        case "A" where !isTrusted && crypto != nil:
+            guard crypto?.isProof(frame.payload, role: "phone") == true else { return lost("the phone does not know the key") }
             trusted()
-        case "G" where isTrusted && frame.payload.count > 2: player?.play(frame.payload.dropFirst(2), capturedAt: Self.gain(frame.payload))
-        case "L" where isTrusted && frame.payload.count == 2: player?.setPhoneVolume(Self.gain(frame.payload))
-        // Sent by helpers from before volume was carried separately.
-        case "M" where isTrusted: player?.play(frame.payload)
-        case "C" where isTrusted: onCaller?(MuLaw.decode(frame.payload))
-        case "P" where isTrusted: phoneQueue = max(phoneQueue, Int(frame.payload.first ?? 0))
-        case "S" where isTrusted: status(String(decoding: frame.payload, as: UTF8.self))
+        case "N" where !isTrusted: lost("the phone helper is too old")
+        case "E" where isTrusted:
+            // Fails, and ends the connection, if anything about the message was changed.
+            guard let message = try? crypto?.open(frame.payload), let type = message.first else { return lost("a message failed its check") }
+            opened(Frame(Character(UnicodeScalar(type)), Data(message.dropFirst())))
+        default: lost("unprotected message")
+        }
+    }
+
+    private func opened(_ frame: Frame) {
+        switch frame.type {
+        case "G" where frame.payload.count > 2: player?.play(frame.payload.dropFirst(2), capturedAt: Self.gain(frame.payload))
+        case "L" where frame.payload.count == 2: player?.setPhoneVolume(Self.gain(frame.payload))
+        case "C": onCaller?(MuLaw.decode(frame.payload))
+        case "P": phoneQueue = max(phoneQueue, Int(frame.payload.first ?? 0))
+        case "S": status(String(decoding: frame.payload, as: UTF8.self))
         default: break
         }
     }
@@ -275,6 +287,7 @@ import IOBluetooth
         heartbeat = nil
         let old = channel
         channel = nil
+        crypto = nil
         isTrusted = false
         unsent = 0
         old?.setDelegate(nil)
@@ -291,14 +304,22 @@ import IOBluetooth
     }
 
     private func send(_ frame: Frame) {
+        let message = Data([frame.type.asciiValue ?? 0]) + frame.payload
+        guard isTrusted, let sealed = try? crypto?.seal(message) else { return }
+        write(Frame("E", sealed).encoded)
+    }
+
+    private func write(_ data: Data) {
         guard let channel else { return }
-        let data = frame.encoded
         let copy = UnsafeMutableRawPointer.allocate(byteCount: data.count, alignment: 1)
         data.copyBytes(to: copy.assumingMemoryBound(to: UInt8.self), count: data.count)
         unsent += 1
-        if channel.writeAsync(copy, length: UInt16(data.count), refcon: copy) != kIOReturnSuccess {
+        let status = channel.writeAsync(copy, length: UInt16(data.count), refcon: copy)
+        if status != kIOReturnSuccess {
             copy.deallocate()
             unsent -= 1
+            // The phone would refuse everything after a missing message, so start over.
+            lost("write failed \(String(UInt32(bitPattern: status), radix: 16)), \(data.count) bytes")
         }
     }
 
@@ -330,8 +351,11 @@ extension BluetoothLink: CallTransport {
         return { [weak self] voice in
             DispatchQueue.main.async {
                 // Late speech is dropped, so the conversation does not drift behind.
-                guard let self, self.unsent < 12 else { return }
-                self.send(Frame("V", MuLaw.encode(voice)))
+                guard let self, self.unsent < 24 else { return }
+                let coded = MuLaw.encode(voice)
+                for start in stride(from: 0, to: coded.count, by: Self.voiceChunk) {
+                    self.send(Frame("V", Data(coded[start..<min(start + Self.voiceChunk, coded.count)])))
+                }
             }
         }
     }

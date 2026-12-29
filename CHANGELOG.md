@@ -2,6 +2,11 @@
 
 0.7.1 is the first version on npm. Earlier versions were never published.
 
+## 0.9.0
+
+- Bluetooth sound and commands are encrypted end to end, with new keys for every connection.
+- Fixed: over Bluetooth, your voice could fail to reach the caller.
+
 ## 0.8.0
 
 - Experimental: music and calls over Bluetooth instead of the cable, on a Mac with an Android phone. Choose it under Connection. The cable is still the default.
