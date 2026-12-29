@@ -11,6 +11,17 @@ final class LinkProtocolTests: XCTestCase {
         XCTAssertEqual(parser.append(stream), frames)
     }
 
+    func testReadsMusicBundlesAndRefusesDamagedOnes() {
+        let good = Data([7, 0x12, 0x34, 0, 2, 0xff, 0xff, 1, 2, 0, 1, 0, 0, 9])
+        let bundle = MusicBundle(good)
+        XCTAssertEqual(bundle?.epoch, 7)
+        XCTAssertEqual(bundle?.capturedAt, 0x1234)
+        XCTAssertEqual(bundle?.packets.map(\.gain), [1, 0])
+        XCTAssertEqual(bundle?.packets.map(\.sound), [Data([1, 2]), Data([9])])
+        XCTAssertNil(MusicBundle(good.dropLast()))
+        XCTAssertNil(MusicBundle(Data([7, 0, 0])))
+    }
+
     private func bytes(_ hex: String) -> Data {
         Data(stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! })
     }

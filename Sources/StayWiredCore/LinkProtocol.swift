@@ -34,6 +34,36 @@ public struct FrameParser {
     }
 }
 
+/// Several packets of music that travelled together.
+public struct MusicBundle: Equatable {
+    public struct Packet: Equatable {
+        /// The phone's volume already in this sound.
+        public let gain: Float
+        public let sound: Data
+    }
+    /// Goes up each time the listener interrupts the music.
+    public let epoch: UInt8
+    /// When the first packet was captured, in ms on the phone's clock. Wraps around at 65536.
+    public let capturedAt: UInt16
+    public let packets: [Packet]
+
+    public init?(_ payload: Data) {
+        let bytes = [UInt8](payload)
+        guard bytes.count > 3 else { return nil }
+        epoch = bytes[0]
+        capturedAt = UInt16(bytes[1]) << 8 | UInt16(bytes[2])
+        var found: [Packet] = [], at = 3
+        while at < bytes.count {
+            guard at + 4 <= bytes.count else { return nil }
+            let length = Int(bytes[at]) << 8 | Int(bytes[at + 1])
+            guard length > 0, at + 4 + length <= bytes.count else { return nil }
+            found.append(Packet(gain: Float(Int(bytes[at + 2]) << 8 | Int(bytes[at + 3])) / 65535, sound: Data(bytes[(at + 4)..<(at + 4 + length)])))
+            at += 4 + length
+        }
+        packets = found
+    }
+}
+
 /// The secret set up over the cable. It proves who is connecting and is never sent over Bluetooth.
 public struct LinkKey: Sendable {
     public let bytes: Data

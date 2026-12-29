@@ -5,8 +5,10 @@ import StayWiredCore
 @MainActor final class OpusPlayer {
     private static let packetFrames = 960
     /// In packets of 20 ms. Starts safe, so the first song is smooth, then shrinks slowly while the link is steady.
-    private static let firstReserve = 60, smallestReserve = 40, largestReserve = 125
-    private static let reserveKey = "bluetoothReservePackets"
+    private static let firstReserve = 40, smallestReserve = 20, largestReserve = 125
+    /// After a pause or a skip, sound returns with this little in reserve, because the listener is waiting for it.
+    private static let quickStart = 25
+    private static let reserveKey = "bluetoothBundledReserve"
 
     private let engine = AVAudioEngine()
     private let output = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -62,6 +64,12 @@ import StayWiredCore
 
     /// The phone's volume right now.
     func setPhoneVolume(_ gain: Float) { buffer.setGain(gain) }
+
+    /// The listener paused, skipped or sought, so what is waiting should not be heard.
+    func interrupt() {
+        held = nil
+        buffer.clear(refill: min(Self.quickStart, trimmer.reserve) * Self.packetFrames)
+    }
 
     /// `capturedAt` is the volume already in the sound. It is taken out here and the current one is applied when played.
     func play(_ packet: Data, capturedAt: Float = 1) {

@@ -1,6 +1,6 @@
 {
   "name": "staywired",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "One pair of wired earphones or headphones for your Android phone and computer. Switch music and phone calls between them with two keys over USB-C, using scrcpy and adb. No Bluetooth.",
   "type": "module",
   "bin": {

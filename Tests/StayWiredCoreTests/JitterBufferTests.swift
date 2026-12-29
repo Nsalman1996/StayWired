@@ -32,6 +32,21 @@ final class JitterBufferTests: XCTestCase {
         XCTAssertEqual(buffer.takeGaps(), 0)
     }
 
+    func testClearingFadesOutAndStartsAgainSooner() {
+        let buffer = JitterBuffer(channels: 1, capacity: 48000, fillTo: 10000)
+        buffer.write([[Float](repeating: 0.5, count: 30000)])
+        _ = read(buffer, 1000)
+        buffer.clear(refill: 2000)
+        let out = read(buffer, 480)
+        XCTAssertGreaterThan(out[0], 0.4)
+        XCTAssertLessThan(out[239], 0.01)
+        XCTAssertEqual(out[300], 0)
+        XCTAssertEqual(buffer.takeGaps(), 0)
+        XCTAssertEqual(buffer.waiting, 0)
+        buffer.write([[Float](repeating: 0.25, count: 2000)])
+        XCTAssertEqual(read(buffer, 480)[479], 0.25)
+    }
+
     func testVolumeAppliesToSoundAlreadyWaiting() {
         let buffer = JitterBuffer(channels: 1, capacity: 48000, fillTo: 1000)
         buffer.write([[Float](repeating: 0.5, count: 30000)])

@@ -13,7 +13,9 @@ import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.telecom.TelecomManager;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -35,7 +37,7 @@ import java.util.Arrays;
  *
  * Frames are a type byte, a 16-bit length and a payload. The connection opens with K (public key) and A (proof), and
  * everything after that travels encrypted inside E frames.
- * To the computer: S call status, L volume now, G Opus music with the volume it was captured at,
+ * To the computer: S call status, L volume now, B a bundle of Opus music, Q drop the music sent so far,
  * C caller's voice, P still here. Volumes are sent apart from the music so that a change is heard at once.
  * To the phone: X command, V your voice, P still here.
  */
@@ -43,7 +45,9 @@ public final class Agent {
     /** A short fixed list, because macOS answers lookups from an old one. Other apps may already hold some of them. */
     private static final int[] CHANNELS = {29, 28, 27, 26, 25, 24};
     private static final int REMOTE_SUBMIX = 8, MUSIC_RATE = 48000, MUSIC_BLOCK = 960 * 4, VOICE_BLOCK = 640;
-    private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 15;
+    private static final int LOST_AFTER_MS = 4000;
+    /** Three packets share one Bluetooth transmission, which leaves far more room on the air than one each. */
+    private static final int PACKETS_PER_BUNDLE = 3, MAX_QUEUED_BUNDLES = 50;
 
     private static AudioManager audio;
     private static TelecomManager telecom;
@@ -124,6 +128,10 @@ public final class Agent {
         private volatile long lastHeard = System.currentTimeMillis();
         private volatile Call call;
         private LinkCrypto crypto;
+        /** Goes up each time the listener interrupts the music. Bundles from an earlier one are not played. */
+        private volatile int epoch;
+        /** Longest since the last report, in ms: one write to Bluetooth, and one wait for captured sound. */
+        private volatile long slowestWrite, slowestCapture;
 
         Session(BluetoothSocket socket) throws IOException {
             this.socket = socket;
@@ -141,6 +149,7 @@ public final class Agent {
                 start(this::writeFrames);
                 start(this::sendMusic);
                 start(this::reportCalls);
+                start(this::watchPlayback);
                 read();
             } finally {
                 close("link closed");
@@ -175,7 +184,8 @@ public final class Agent {
                 else if (trusted) {
                     int waiting;
                     synchronized (urgent) { waiting = music.size(); }
-                    send('P', new byte[] {(byte) waiting});
+                    send('P', new byte[] {(byte) waiting, tens(slowestWrite), tens(slowestCapture)});
+                    slowestWrite = slowestCapture = 0;
                 }
             }
         }
@@ -199,9 +209,9 @@ public final class Agent {
 
         void send(char type, byte[] payload) {
             synchronized (urgent) {
-                if (type == 'G') {
+                if (type == 'B') {
                     // Dropping late music keeps it from drifting further and further behind.
-                    if (music.size() >= MAX_QUEUED_MUSIC) music.removeFirst();
+                    if (music.size() >= MAX_QUEUED_BUNDLES) music.removeFirst();
                     music.add(message(type, payload));
                 } else if (urgent.size() < 100) {
                     urgent.add(message(type, payload));
@@ -219,7 +229,9 @@ public final class Agent {
                         if (!open) return;
                         next = urgent.isEmpty() ? music.removeFirst() : urgent.removeFirst();
                     }
+                    long started = SystemClock.elapsedRealtime();
                     out.write(frame('E', crypto.seal(next)));
+                    slowestWrite = Math.max(slowestWrite, SystemClock.elapsedRealtime() - started);
                 }
             } catch (IOException | InterruptedException | GeneralSecurityException error) {
                 close("link lost");
@@ -290,14 +302,18 @@ public final class Agent {
                 long frames = 0;
                 Volume volume = new Volume();
                 send('L', volume.bytes());
-                int quiet = 0;
+                int quiet = 0, bundled = 0, bundleEpoch = 0;
+                ByteArrayOutputStream bundle = new ByteArrayOutputStream();
                 while (open) {
                     int filled = 0;
+                    long waitedFrom = SystemClock.elapsedRealtime();
                     while (filled < block.length) {
                         int count = record.read(block, filled, block.length - filled);
                         if (count <= 0) throw new IOException("music capture stopped: " + count);
                         filled += count;
                     }
+                    long now = SystemClock.elapsedRealtime();
+                    slowestCapture = Math.max(slowestCapture, now - waitedFrom);
                     if (volume.changed()) send('L', volume.bytes());
                     quiet = isSilent(block) ? quiet + 1 : 0;
                     // Nothing is sent while nothing plays, which leaves the link to calls and saves power.
@@ -313,12 +329,29 @@ public final class Agent {
                     int output;
                     while ((output = encoder.dequeueOutputBuffer(info, 0)) >= 0) {
                         if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
-                            byte[] packet = new byte[2 + info.size];
-                            System.arraycopy(volume.bytes(), 0, packet, 0, 2);
+                            byte[] packet = new byte[info.size];
                             ByteBuffer buffer = encoder.getOutputBuffer(output);
                             buffer.position(info.offset);
-                            buffer.get(packet, 2, info.size);
-                            send('G', packet);
+                            buffer.get(packet);
+                            if (bundled > 0 && bundleEpoch != epoch) {
+                                bundle.reset();
+                                bundled = 0;
+                            }
+                            if (bundled == 0) {
+                                bundleEpoch = epoch;
+                                bundle.write(bundleEpoch);
+                                bundle.write((int) (now >> 8));
+                                bundle.write((int) now);
+                            }
+                            bundle.write(packet.length >> 8);
+                            bundle.write(packet.length);
+                            bundle.write(volume.bytes(), 0, 2);
+                            bundle.write(packet, 0, packet.length);
+                            if (++bundled == PACKETS_PER_BUNDLE) {
+                                send('B', bundle.toByteArray());
+                                bundle.reset();
+                                bundled = 0;
+                            }
                         }
                         encoder.releaseOutputBuffer(output, false);
                     }
@@ -328,6 +361,26 @@ public final class Agent {
             } finally {
                 record.release();
                 if (encoder != null) encoder.release();
+            }
+        }
+
+        private void watchPlayback() {
+            PlaybackWatcher watcher = new PlaybackWatcher(CallBridge.context());
+            while (open) {
+                try {
+                    if (watcher.wasInterrupted()) {
+                        synchronized (urgent) {
+                            epoch = (epoch + 1) & 0xff;
+                            music.clear();
+                        }
+                        send('Q', new byte[] {(byte) epoch});
+                    }
+                } catch (RuntimeException unavailable) {
+                    // Pausing then just takes as long as the sound already on its way.
+                    log("cannot watch playback: " + unavailable);
+                    return;
+                }
+                sleep(100);
             }
         }
 
@@ -448,6 +501,8 @@ public final class Agent {
         for (byte b : block) if (b != 0) return false;
         return true;
     }
+
+    private static byte tens(long ms) { return (byte) Math.min(255, ms / 10); }
 
     private static byte[] message(char type, byte[] payload) {
         return ByteBuffer.allocate(1 + payload.length).put((byte) type).put(payload).array();

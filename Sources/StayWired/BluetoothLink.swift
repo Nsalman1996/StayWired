@@ -47,6 +47,10 @@ import IOBluetooth
     private var beats = 0
     /// Most packets seen waiting on the phone since the last log line.
     private var phoneQueue = 0
+    /// Worst times in ms since the last log line: a Bluetooth write and a wait for sound on the phone, and extra travel time.
+    private var slowestWrite = 0, slowestCapture = 0, latest = 0
+    private var fastestTrip: Int?
+    private var epoch: UInt8 = 0
 
     private var lines: [String] = []
     private var onLine: ((String) -> Void)?
@@ -215,13 +219,32 @@ import IOBluetooth
 
     private func opened(_ frame: Frame) {
         switch frame.type {
-        case "G" where frame.payload.count > 2: player?.play(frame.payload.dropFirst(2), capturedAt: Self.gain(frame.payload))
+        case "B":
+            guard let bundle = MusicBundle(frame.payload), bundle.epoch == epoch else { return }
+            measureDelay(bundle.capturedAt)
+            for packet in bundle.packets { player?.play(packet.sound, capturedAt: packet.gain) }
+        case "Q" where frame.payload.count == 1:
+            epoch = frame.payload[frame.payload.startIndex]
+            player?.interrupt()
         case "L" where frame.payload.count == 2: player?.setPhoneVolume(Self.gain(frame.payload))
         case "C": onCaller?(MuLaw.decode(frame.payload))
-        case "P": phoneQueue = max(phoneQueue, Int(frame.payload.first ?? 0))
+        case "P":
+            let report = [UInt8](frame.payload)
+            guard report.count == 3 else { return }
+            phoneQueue = max(phoneQueue, Int(report[0]))
+            slowestWrite = max(slowestWrite, Int(report[1]) * 10)
+            slowestCapture = max(slowestCapture, Int(report[2]) * 10)
         case "S": status(String(decoding: frame.payload, as: UTF8.self))
         default: break
         }
+    }
+
+    /// How much later than the quickest one this bundle arrived. The two clocks need not agree for that.
+    private func measureDelay(_ capturedAt: UInt16) {
+        let trip = Int(UInt16(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)) &- capturedAt)
+        let best = fastestTrip ?? trip
+        let extra = Int(Int16(truncatingIfNeeded: trip - best))
+        if extra < 0 { fastestTrip = trip } else { fastestTrip = best; latest = max(latest, extra) }
     }
 
     private static func gain(_ payload: Data) -> Float {
@@ -238,6 +261,8 @@ import IOBluetooth
         new?.volume = isAudible ? 1 : 0
         do { try new?.start() } catch { log.error("bluetooth: \(error.localizedDescription, privacy: .public)") }
         player = new
+        epoch = 0
+        fastestTrip = nil
         onAudioStarted()
         state = .streaming
     }
@@ -268,7 +293,7 @@ import IOBluetooth
                 if Date().timeIntervalSince(self.lastHeard) > Self.lostAfter { return self.lost("phone out of reach") }
                 if self.isTrusted { self.send(Frame("P")) }
                 self.beats += 1
-                if self.beats % 10 == 0, let player = self.player, player.packets > 0 { log.notice("bluetooth: music \(player.takeStats(), privacy: .public), phone queue \(self.phoneQueue * 20) ms"); self.phoneQueue = 0 }
+                if self.beats % 10 == 0, let player = self.player, player.packets > 0 { log.notice("bluetooth: music \(player.takeStats(), privacy: .public), phone queue \(self.phoneQueue * 60) ms, slowest write \(self.slowestWrite) ms, slowest capture \(self.slowestCapture) ms, latest arrival +\(self.latest) ms"); self.phoneQueue = 0; self.slowestWrite = 0; self.slowestCapture = 0; self.latest = 0 }
             }
         }
     }

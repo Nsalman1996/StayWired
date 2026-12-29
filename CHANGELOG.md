@@ -2,6 +2,11 @@
 
 0.7.1 is the first version on npm. Earlier versions were never published.
 
+## 0.10.0
+
+- Bluetooth music is sent in fewer, fuller messages, and is no longer cut when the link slows down.
+- Over Bluetooth, pausing, skipping and seeking take effect at once.
+
 ## 0.9.0
 
 - Bluetooth sound and commands are encrypted end to end, with new keys for every connection.

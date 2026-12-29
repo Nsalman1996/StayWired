@@ -12,7 +12,7 @@ public final class JitterBuffer: @unchecked Sendable {
     private var isFilling = true, fadeInLeft = 0
     private var fillTo: Int
     private var recentPeak: Float = 0
-    private var gapCount = 0
+    private var gapCount = 0, isStopping = false
     private var gain: Float = 1, wantedGain: Float = 1
 
     /// Sizes are in frames.
@@ -29,6 +29,16 @@ public final class JitterBuffer: @unchecked Sendable {
 
     /// Applies at once to everything still waiting, eased over a few milliseconds.
     public func setGain(_ value: Float) { lock.withLock { wantedGain = value } }
+
+    /// Drops what is waiting, fading out over the next few milliseconds. Sound starts again after `refill` frames.
+    public func clear(refill: Int) {
+        lock.withLock {
+            count = min(count, Self.fade)
+            isStopping = count > 0 && !isFilling
+            if isFilling { count = 0 }
+            fillTo = min(refill, capacity)
+        }
+    }
 
     /// Times it ran dry in the middle of sound since the last call. Music that simply stopped does not count.
     public func takeGaps() -> Int {
@@ -80,7 +90,8 @@ public final class JitterBuffer: @unchecked Sendable {
         if ready > 0 { recentPeak = max(peak, recentPeak * 0.7) }
         if runsDry {
             isFilling = true
-            if recentPeak > Self.audible { gapCount += 1 }
+            if recentPeak > Self.audible, !isStopping { gapCount += 1 }
+            isStopping = false
         }
     }
 }
