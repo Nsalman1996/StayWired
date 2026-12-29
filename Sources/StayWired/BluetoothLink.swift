@@ -17,7 +17,8 @@ import IOBluetooth
     var isAudible = false { didSet { player?.volume = isAudible ? 1 : 0 } }
 
 /// Fixed, because macOS answers service lookups from an old list. The phone's helper uses the same ones.
-    private static let channels: [BluetoothRFCOMMChannelID] = [27, 28, 29]
+    private static let channels: [BluetoothRFCOMMChannelID] = [29, 28, 27, 26, 25, 24]
+    private static let channelKey = "bluetoothChannel"
     private static let remoteJar = "/data/local/tmp/staywired-agent.jar"
     private static let lastPhoneKey = "bluetoothPhone"
     private static let lostAfter: TimeInterval = 4
@@ -31,6 +32,7 @@ import IOBluetooth
     private var phoneNonce = Data(), computerNonce = Data()
     private var isTrusted = false
     private var lastHeard = Date.distantPast
+    private var openChannel: BluetoothRFCOMMChannelID = 0
     private var attempt = 0, retryAt = Date.distantPast, setUpAt = Date.distantPast
     private var isSettingUp = false
     private var unsent = 0
@@ -107,7 +109,11 @@ import IOBluetooth
         parser = FrameParser()
         isTrusted = false
         lastHeard = Date()
-        let id = Self.channels[(attempt - 1) / phones.count % Self.channels.count]
+        // The channel learned during setup goes first. It changes only if the phone's Bluetooth is turned off and on.
+        let known = BluetoothRFCOMMChannelID(UserDefaults.standard.integer(forKey: Self.channelKey))
+        let order = Self.channels.filter { $0 == known } + Self.channels.filter { $0 != known }
+        let id = order[(attempt - 1) / phones.count % order.count]
+        openChannel = id
         log.notice("bluetooth: connecting on channel \(id), already in range \(phone.isConnected())")
         guard phone.openRFCOMMChannelAsync(&channel, withChannelID: id, delegate: self) == kIOReturnSuccess else {
             channel = nil
@@ -135,9 +141,17 @@ import IOBluetooth
             await Tools.run(adb, ["-s", serial, "push", jar.path, Self.remoteJar])
             // The key goes through standard input, so it never shows up in a list of commands.
             await Tools.run(adb, ["-s", serial, "shell", "-T",
-                "read k; STAYWIRED_KEY=$k STAYWIRED_VERSION=\(version) CLASSPATH=\(Self.remoteJar) setsid nohup app_process / staywired.Agent >/data/local/tmp/staywired-agent.log 2>&1 </dev/null &"],
+                "chmod 600 \(Self.remoteJar); umask 077; rm -f /data/local/tmp/staywired-agent.log; read k; STAYWIRED_KEY=$k STAYWIRED_VERSION=\(version) CLASSPATH=\(Self.remoteJar) setsid nohup app_process / staywired.Agent >/data/local/tmp/staywired-agent.log 2>&1 </dev/null &"],
                 input: Data((key.hex + "\n").utf8))
             try? await Task.sleep(for: .seconds(3))
+            let report = await Tools.output(adb, ["-s", serial, "shell", "cat /data/local/tmp/staywired-agent.log"])
+            if let channel = report.components(separatedBy: "listening on ").last.flatMap({ Int($0.prefix { $0.isNumber }) }) {
+                log.notice("bluetooth: helper is on channel \(channel)")
+                UserDefaults.standard.set(channel, forKey: Self.channelKey)
+            } else {
+                log.error("bluetooth: the helper did not start: \(report, privacy: .public)")
+            }
+            attempt = 0
             isSettingUp = false
             retryAt = .distantPast
             poll()
@@ -189,6 +203,7 @@ import IOBluetooth
         isTrusted = true
         attempt = 0
         UserDefaults.standard.set(device?.addressString, forKey: Self.lastPhoneKey)
+        UserDefaults.standard.set(Int(openChannel), forKey: Self.channelKey)
         if shouldPauseOnConnect() { command("pause") }
         let new = OpusPlayer()
         new?.volume = isAudible ? 1 : 0

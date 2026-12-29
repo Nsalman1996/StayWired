@@ -122,6 +122,6 @@ import Foundation
     }
 
     private static func helper(_ serial: String, _ mode: String) -> [String] {
-        ["-s", serial, "shell", "-T", "CLASSPATH=\(remoteJar) exec app_process / staywired.CallBridge \(mode)"]
+        ["-s", serial, "shell", "-T", "chmod 600 \(remoteJar); CLASSPATH=\(remoteJar) exec app_process / staywired.CallBridge \(mode)"]
     }
 }

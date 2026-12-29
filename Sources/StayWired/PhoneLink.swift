@@ -30,6 +30,24 @@ enum Tools {
         }
     }
 
+    /// What a short command prints, or nothing if it fails.
+    static func output(_ executable: URL, _ arguments: [String]) async -> String {
+        await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+            DispatchQueue.global().async {
+                let process = Process(), pipe = Pipe()
+                process.executableURL = executable
+                process.arguments = arguments
+                process.standardInput = FileHandle.nullDevice
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { return done.resume(returning: "") }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                done.resume(returning: String(decoding: data, as: UTF8.self))
+            }
+        }
+    }
+
     private static func find(_ name: String, _ homeDirs: [String]) -> URL? {
         let dirs = homeDirs.map { NSHomeDirectory() + "/" + $0 } + ["/opt/homebrew/bin", "/usr/local/bin"]
         let configured = UserDefaults.standard.string(forKey: name + "Path").map { [URL(fileURLWithPath: $0)] } ?? []

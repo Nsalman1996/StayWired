@@ -37,8 +37,8 @@ import javax.crypto.spec.SecretKeySpec;
  * To the phone: A nonce and proof, X command, V your voice, P still here.
  */
 public final class Agent {
-    /** Fixed, because macOS answers lookups from an old list. The computer tries the same channels. */
-    private static final int[] CHANNELS = {27, 28, 29};
+    /** A short fixed list, because macOS answers lookups from an old one. Other apps may already hold some of them. */
+    private static final int[] CHANNELS = {29, 28, 27, 26, 25, 24};
     private static final int REMOTE_SUBMIX = 8, MUSIC_RATE = 48000, MUSIC_BLOCK = 960 * 4, VOICE_BLOCK = 640;
     private static final int LOST_AFTER_MS = 4000, MAX_QUEUED_MUSIC = 15;
 
@@ -100,9 +100,10 @@ public final class Agent {
                     log("listening on " + channel);
                     return server;
                 }
-                server.close();
-                last = new IOException("channel " + channel + " refused: " + error);
-                log(last.getMessage());
+                last = new IOException("error " + error);
+                log("channel " + channel + " is taken");
+                // Closing a socket that never opened reports an error of its own.
+                try { server.close(); } catch (IOException neverOpened) { }
             } catch (InvocationTargetException error) {
                 last = (Exception) error.getCause();
                 log("channel " + channel + ": " + last);
