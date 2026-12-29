@@ -4,8 +4,8 @@ import StayWiredCore
 /// Decodes the phone's music and plays it, holding a little back to cover gaps in the link.
 @MainActor final class OpusPlayer {
     private static let framesPerPacket: AVAudioFrameCount = 960
-    /// In packets of 20 ms. The reserve covers the gaps seen on real Bluetooth links.
-    private static let startAt = 14, reserve = 9, dropAt = 45
+    /// In packets of 20 ms. The reserve grows on a link that stalls and shrinks again when it is steady.
+    private static let reserve = 9, largestReserve = 36, dropAt = 90
 
     private let engine = AVAudioEngine(), player = AVAudioPlayerNode()
     private let output = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -13,9 +13,10 @@ import StayWiredCore
     private let converter: AVAudioConverter
     private var queuedFrames = 0
     private var queued: Int { queuedFrames / Int(Self.framesPerPacket) }
-    private var trimmer = DelayTrimmer(target: reserve)
+    private var trimmer = DelayTrimmer(target: reserve, largest: largestReserve)
     private var held: AVAudioPCMBuffer?
     private var trimmed = 0
+    private var dryAt: Date?, lastPacketAt = Date.distantPast, longestWait = 0.0
     private(set) var packets = 0, gaps = 0, dropped = 0, peak: Float = 0
     var volume: Float = 0 { didSet { player.volume = volume } }
 
@@ -49,6 +50,16 @@ import StayWiredCore
     func play(_ packet: Data) {
         guard engine.isRunning else { return }
         packets += 1
+        let now = Date()
+        longestWait = max(longestWait, now.timeIntervalSince(lastPacketAt) < 5 ? now.timeIntervalSince(lastPacketAt) : 0)
+        lastPacketAt = now
+        if let dry = dryAt {
+            dryAt = nil
+            if now.timeIntervalSince(dry) < 1.5 {
+                gaps += 1
+                trimmer.gap()
+            }
+        }
         guard queued < Self.dropAt else { dropped += 1; return }
         let compressed = AVAudioCompressedBuffer(format: input, packetCapacity: 1, maximumPacketSize: packet.count)
         packet.copyBytes(to: compressed.data.assumingMemoryBound(to: UInt8.self), count: packet.count)
@@ -72,7 +83,7 @@ import StayWiredCore
         } else {
             schedule(pcm)
         }
-        if !player.isPlaying, queued >= Self.startAt { player.play() }
+        if !player.isPlaying, queued >= trimmer.target + 5 { player.play() }
     }
 
     private func schedule(_ pcm: AVAudioPCMBuffer) {
@@ -98,19 +109,19 @@ import StayWiredCore
     private func reset() {
         queuedFrames = 0
         held = nil
-        trimmer = DelayTrimmer(target: Self.reserve)
     }
 
     func takeStats() -> String {
-        defer { packets = 0; gaps = 0; dropped = 0; peak = 0; trimmed = 0 }
-        return "packets \(packets), gaps \(gaps), dropped \(dropped), waiting \(queuedFrames / 48) ms, trimmed \(trimmed / 48) ms, loudest \(String(format: "%.3f", peak))"
+        defer { packets = 0; gaps = 0; dropped = 0; peak = 0; trimmed = 0; longestWait = 0 }
+        return "packets \(packets), gaps \(gaps), dropped \(dropped), waiting \(queuedFrames / 48) ms, reserve \(trimmer.target * 20) ms, trimmed \(trimmed / 48) ms, longest stall \(Int(longestWait * 1000)) ms, loudest \(String(format: "%.3f", peak))"
     }
 
     private func consumed(_ frames: Int) {
         guard queuedFrames > 0 else { return }
         queuedFrames = max(0, queuedFrames - frames)
         if queuedFrames == 0, player.isPlaying {
-            gaps += 1
+            // Music that simply stopped is not a gap, so it counts only if more arrives soon.
+            dryAt = Date()
             player.pause()
         }
     }

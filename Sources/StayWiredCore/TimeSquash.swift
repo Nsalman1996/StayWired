@@ -27,15 +27,31 @@ public enum TimeSquash {
 
 /// Decides when playback is further behind than the link needs.
 public struct DelayTrimmer {
-    private let target: Int, window: Int, spacing: Int
+    public private(set) var target: Int
+    private let smallest: Int, largest: Int, step: Int, calm: Int, window: Int, spacing: Int
+    private var sinceGap = 0
     private var lowest = Int.max, seen = 0, sinceTrim = 0
     private var isBehind = false
 
-    /// `target` is how much must always stay in reserve. `window` and `spacing` count packets.
-    public init(target: Int, window: Int = 60, spacing: Int = 8) {
+    /// `target` is the smallest reserve that must always stay. Each gap raises it by `step`, up to `largest`,
+    /// and every `calm` packets without a gap lower it by one. `window` and `spacing` also count packets.
+    public init(target: Int, largest: Int? = nil, step: Int = 8, calm: Int = 500, window: Int = 60, spacing: Int = 8) {
         self.target = target
+        smallest = target
+        self.largest = largest ?? target
+        self.step = step
+        self.calm = calm
         self.window = window
         self.spacing = spacing
+    }
+
+    /// Call when playback ran dry, so that the reserve fits what this link really does.
+    public mutating func gap() {
+        target = min(largest, target + step)
+        sinceGap = 0
+        isBehind = false
+        lowest = .max
+        seen = 0
     }
 
     /// Call once for each packet with what is waiting. True means shorten the sound now.
@@ -43,6 +59,8 @@ public struct DelayTrimmer {
         lowest = min(lowest, waiting)
         seen += 1
         sinceTrim += 1
+        sinceGap += 1
+        if sinceGap % calm == 0 { target = max(smallest, target - 1) }
         if waiting <= target { isBehind = false }
         if seen >= window {
             isBehind = lowest > target

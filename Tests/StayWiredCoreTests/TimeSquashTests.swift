@@ -16,6 +16,18 @@ final class TimeSquashTests: XCTestCase {
         XCTAssertEqual(TimeSquash.shorten([[1, 2, 3]]), [[1, 2, 3]])
     }
 
+    func testReserveGrowsWithGapsAndShrinksWhenCalm() {
+        var trimmer = DelayTrimmer(target: 8, largest: 20, step: 8, calm: 10)
+        trimmer.gap()
+        XCTAssertEqual(trimmer.target, 16)
+        trimmer.gap()
+        XCTAssertEqual(trimmer.target, 20)
+        for _ in 0..<50 { _ = trimmer.shouldTrim(waiting: 30) }
+        XCTAssertEqual(trimmer.target, 15)
+        for _ in 0..<500 { _ = trimmer.shouldTrim(waiting: 30) }
+        XCTAssertEqual(trimmer.target, 8)
+    }
+
     func testTrimsOnlyWhileTheReserveIsNeverUsed() {
         var steady = DelayTrimmer(target: 8, window: 10, spacing: 2)
         XCTAssertFalse((0..<100).contains { _ in steady.shouldTrim(waiting: 8) })
