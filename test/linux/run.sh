@@ -29,7 +29,8 @@ paplay /tmp/video.wav & video=$!
 cli start >/tmp/start.log 2>&1 || cat /tmp/start.log
 check 'refuses phone when unplugged' "$(cli switch 2>&1)" 'Phone not connected'
 touch /tmp/phone; sleep 2.5
-heard >/dev/null # the first recording is empty while the server warms up
+# Early recordings are empty while the server warms up. If the app wrongly mutes the computer, this gives up and the check fails.
+for _ in 1 2 3 4 5 6; do [ -n "$(heard)" ] && break; done
 check 'computer mode: only the computer is heard' "$(heard)" video
 mpv --really-quiet --no-video --loop --script=/usr/lib/mpv-mpris/mpris.so /tmp/late.wav >/dev/null 2>&1 & player=$!
 sleep 2; check 'music player is playing' "$(playerctl status 2>&1)" Playing
